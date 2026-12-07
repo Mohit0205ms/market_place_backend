@@ -1,0 +1,530 @@
+import {
+  ContactMethod,
+  LeadStatus,
+  PortfolioModerationStatus,
+  PrismaClient,
+  RequestRoutingStatus,
+  RoutingType,
+  SubscriptionPlanCode,
+  SubscriptionStatus,
+  UserRole,
+  VerificationStatus,
+} from "@prisma/client";
+import { hashPassword } from "../src/auth/password.js";
+import { computeProfileCompleteness, computeRequestContentHash } from "../src/domain/marketplace.js";
+import { buildCustomerConsentText, CONSENT_VERSION } from "../src/domain/constants.js";
+
+const prisma = new PrismaClient();
+
+async function main() {
+  console.log("Seeding Gharsetu backend database...");
+
+  const adminEmail = "ops@gharsetu.in";
+  const koraEmail = "studio@koraspatial.in";
+  const deccanEmail = "hello@deccanbuildcraft.in";
+  const nivasaEmail = "connect@nivasaatelier.in";
+  const puneEmail = "projects@sahyadriinteriors.in";
+
+  const adminUser = await prisma.user.upsert({
+    where: { email: adminEmail },
+    update: {},
+    create: {
+      email: adminEmail,
+      passwordHash: hashPassword("GharsetuOps#2026"),
+      fullName: "Asha Deshmukh (Operations)",
+      phone: "9845000001",
+      role: UserRole.ADMIN,
+    },
+  });
+
+  const koraUser = await prisma.user.upsert({
+    where: { email: koraEmail },
+    update: {},
+    create: {
+      email: koraEmail,
+      passwordHash: hashPassword("KoraStudio#2026"),
+      fullName: "Meera Nair",
+      phone: "9845011101",
+      role: UserRole.PROVIDER,
+    },
+  });
+
+  const deccanUser = await prisma.user.upsert({
+    where: { email: deccanEmail },
+    update: {},
+    create: {
+      email: deccanEmail,
+      passwordHash: hashPassword("DeccanBuild#2026"),
+      fullName: "Vikram Hegde",
+      phone: "9845011102",
+      role: UserRole.PROVIDER,
+    },
+  });
+
+  const nivasaUser = await prisma.user.upsert({
+    where: { email: nivasaEmail },
+    update: {},
+    create: {
+      email: nivasaEmail,
+      passwordHash: hashPassword("NivasaAtelier#2026"),
+      fullName: "Ananya Rao",
+      phone: "9845011103",
+      role: UserRole.PROVIDER,
+    },
+  });
+
+  const puneUser = await prisma.user.upsert({
+    where: { email: puneEmail },
+    update: {},
+    create: {
+      email: puneEmail,
+      passwordHash: hashPassword("Sahyadri#2026"),
+      fullName: "Siddharth Joshi",
+      phone: "9822011104",
+      role: UserRole.PROVIDER,
+    },
+  });
+
+  const categoriesData = [
+    {
+      slug: "full-home-interiors",
+      name: "Full Home Interiors",
+      shortDescription:
+        "Spatial planning, bespoke woodwork, lighting, and turnkey execution for apartments and villas.",
+      ctaLabel: "Browse interior studios",
+      imageUrl: "/images/cat-interiors.jpg",
+      imageAlt: "Warm contemporary Bengaluru apartment living room",
+      displayOrder: 1,
+    },
+    {
+      slug: "turnkey-home-construction",
+      name: "Turnkey Home Construction",
+      shortDescription:
+        "Independent plot construction, structural engineering, civil execution, and site supervision.",
+      ctaLabel: "Browse builders & architects",
+      imageUrl: "/images/cat-construction.jpg",
+      imageAlt: "Modern Indian independent house construction site",
+      displayOrder: 2,
+    },
+    {
+      slug: "civil-home-renovation",
+      name: "Civil & Home Renovation",
+      shortDescription:
+        "Structural remodelling, kitchen and bathroom upgrades, waterproofing, and floor extensions.",
+      ctaLabel: "Browse renovation specialists",
+      imageUrl: "/images/cat-renovation.jpg",
+      imageAlt: "Contemporary kitchen renovation in Pune home",
+      displayOrder: 3,
+    },
+    {
+      slug: "architectural-design-planning",
+      name: "Architectural Design & Planning",
+      shortDescription:
+        "Concept architecture, municipal sanction drawings, 3D structural coordination, and site audits.",
+      ctaLabel: "Browse architectural practices",
+      imageUrl: "/images/portfolio-courtyard-villa.jpg",
+      imageAlt: "Contemporary Indian courtyard duplex architectural study",
+      displayOrder: 4,
+    },
+  ];
+
+  const categoryMap = new Map<string, string>();
+  for (const cat of categoriesData) {
+    const record = await prisma.serviceCategory.upsert({
+      where: { slug: cat.slug },
+      update: cat,
+      create: cat,
+    });
+    categoryMap.set(cat.slug, record.id);
+  }
+
+  const citiesData = [
+    {
+      slug: "bengaluru",
+      name: "Bengaluru",
+      state: "Karnataka",
+      localities: ["Indiranagar", "Koramangala", "Sadashivanagar", "Whitefield", "Jayanagar", "HSR Layout", "Yelahanka", "Hebbal"],
+      isLaunchActive: true,
+      displayOrder: 1,
+    },
+    {
+      slug: "pune",
+      name: "Pune",
+      state: "Maharashtra",
+      localities: ["Koregaon Park", "Baner", "Kothrud", "Aundh", "Viman Nagar"],
+      isLaunchActive: true,
+      displayOrder: 2,
+    },
+    {
+      slug: "mumbai",
+      name: "Mumbai",
+      state: "Maharashtra",
+      localities: ["Bandra", "Andheri", "Powai", "Worli", "Thane"],
+      isLaunchActive: true,
+      displayOrder: 3,
+    },
+    {
+      slug: "hyderabad",
+      name: "Hyderabad",
+      state: "Telangana",
+      localities: ["Jubilee Hills", "Banjara Hills", "Gachibowli", "Kondapur"],
+      isLaunchActive: false,
+      displayOrder: 4,
+    },
+  ];
+
+  for (const city of citiesData) {
+    await prisma.serviceCity.upsert({
+      where: { slug: city.slug },
+      update: city,
+      create: city,
+    });
+  }
+
+  const providersSeed = [
+    {
+      slug: "kora-spatial-studio",
+      ownerUserId: koraUser.id,
+      businessName: "Kora Spatial Studio",
+      tagline:
+        "Full home interiors and civil remodelling for 2BHK–4BHK apartments, with in-house site supervision and transparent milestone schedules.",
+      overview:
+        "We design and execute full-home residential interiors and structural apartment remodels across Bengaluru. Our team manages spatial planning, custom joinery, lighting, and on-site civil coordination with weekly milestone updates.",
+      primaryCitySlug: "bengaluru",
+      primaryLocality: "Indiranagar",
+      serviceAreasLabel: "Indiranagar · Serves East, Central & North Bengaluru",
+      serviceAreas: ["Indiranagar", "East Bengaluru", "Central Bengaluru", "North Bengaluru", "Koramangala", "Whitefield"],
+      propertyTypes: ["Apartment (2BHK–4BHK)", "Independent House / Villa"],
+      minBudgetLakhs: 12,
+      maxBudgetLakhs: 45,
+      establishedYear: 2018,
+      gstOrRegistrationRef: "29AABCK4819Q1Z5",
+      businessPhone: "9845011101",
+      businessEmail: koraEmail,
+      verificationStatus: VerificationStatus.APPROVED,
+      verificationChecksJson: { entityChecked: true, portfolioAttested: true, checkedAt: "2026-10-12T10:00:00.000Z", checkedBy: adminUser.email },
+      attestationAcceptedAt: new Date("2026-10-10T09:00:00.000Z"),
+      categorySlugs: ["full-home-interiors", "civil-home-renovation"],
+      portfolio: [
+        {
+          title: "12th Main 3BHK Residence",
+          locality: "Indiranagar",
+          yearLabel: "2025",
+          summary: "Full-home timber joinery, lime-washed walls, and daylight optimization for a 1,850 sq ft apartment.",
+          categorySlug: "full-home-interiors",
+          imageUrl: "/images/cat-interiors.jpg",
+          imageAlt: "Kora Spatial Studio living room project in Indiranagar",
+          isFeatured: false,
+          displayOrder: 1,
+        },
+        {
+          title: "3rd Block Kitchen & Civil Remodel",
+          locality: "Koramangala",
+          yearLabel: "2024",
+          summary: "Load-bearing lintel reinforcement, honed granite worktops, and concealed plumbing overhaul.",
+          categorySlug: "civil-home-renovation",
+          imageUrl: "/images/cat-renovation.jpg",
+          imageAlt: "Koramangala Kitchen & Dining Remodel",
+          isFeatured: false,
+          displayOrder: 2,
+        },
+        {
+          title: "Terracotta Courtyard Residence",
+          locality: "Sadashivanagar",
+          yearLabel: "2025",
+          summary: "Structural wall reconfiguration, custom teak louvers, and lime-plaster finishes across a 3,200 sq ft duplex in Sadashivanagar.",
+          categorySlug: "full-home-interiors",
+          imageUrl: "/images/portfolio-courtyard-villa.jpg",
+          imageAlt: "Sadashivanagar Courtyard Villa",
+          isFeatured: true,
+          displayOrder: 3,
+        },
+      ],
+    },
+    {
+      slug: "deccan-buildcraft-llp",
+      ownerUserId: deccanUser.id,
+      businessName: "Deccan Buildcraft LLP",
+      tagline: "Turnkey independent home construction on 30×40 and 40×60 plots, covering structural RCC, masonry, MEP, and finishing.",
+      overview: "Deccan Buildcraft LLP handles ground-up independent residence construction and architectural coordination across South and East Bengaluru.",
+      primaryCitySlug: "bengaluru",
+      primaryLocality: "Koramangala",
+      serviceAreasLabel: "Koramangala · Serves South & East Bengaluru",
+      serviceAreas: ["Koramangala", "South Bengaluru", "East Bengaluru", "HSR Layout", "Jayanagar", "Whitefield"],
+      propertyTypes: ["Independent House / Villa"],
+      minBudgetLakhs: 45,
+      maxBudgetLakhs: 180,
+      establishedYear: 2016,
+      gstOrRegistrationRef: "29AABCD7721K1Z2",
+      businessPhone: "9845011102",
+      businessEmail: deccanEmail,
+      verificationStatus: VerificationStatus.APPROVED,
+      verificationChecksJson: { entityChecked: true, portfolioAttested: true, checkedAt: "2026-10-14T11:30:00.000Z", checkedBy: adminUser.email },
+      attestationAcceptedAt: new Date("2026-10-11T09:00:00.000Z"),
+      categorySlugs: ["turnkey-home-construction", "architectural-design-planning"],
+      portfolio: [
+        {
+          title: "40×60 Courtyard Residence",
+          locality: "HSR Layout",
+          yearLabel: "2025",
+          summary: "Ground + 2 RCC residential build with passive cooling louvers and rainwater harvesting.",
+          categorySlug: "turnkey-home-construction",
+          imageUrl: "/images/cat-construction.jpg",
+          imageAlt: "Deccan Buildcraft turnkey villa construction site",
+          isFeatured: true,
+          displayOrder: 1,
+        },
+      ],
+    },
+    {
+      slug: "nivasa-atelier",
+      ownerUserId: nivasaUser.id,
+      businessName: "Nivasa Atelier",
+      tagline: "Bespoke residential interiors, kitchen and bath renovations, and climate-responsive natural material detailing.",
+      overview: "Nivasa Atelier is a boutique interior architecture and home renovation practice in North Bengaluru.",
+      primaryCitySlug: "bengaluru",
+      primaryLocality: "Sadashivanagar",
+      serviceAreasLabel: "Sadashivanagar · Serves North & West Bengaluru",
+      serviceAreas: ["Sadashivanagar", "North Bengaluru", "West Bengaluru", "Hebbal", "Yelahanka", "Indiranagar"],
+      propertyTypes: ["Apartment (2BHK–4BHK)", "Independent House / Villa"],
+      minBudgetLakhs: 9,
+      maxBudgetLakhs: 35,
+      establishedYear: 2020,
+      gstOrRegistrationRef: "29AADCN9910M1Z9",
+      businessPhone: "9845011103",
+      businessEmail: nivasaEmail,
+      verificationStatus: VerificationStatus.APPROVED,
+      verificationChecksJson: { entityChecked: true, portfolioAttested: true, checkedAt: "2026-10-18T14:00:00.000Z", checkedBy: adminUser.email },
+      attestationAcceptedAt: new Date("2026-10-15T10:00:00.000Z"),
+      categorySlugs: ["full-home-interiors", "civil-home-renovation"],
+      portfolio: [
+        {
+          title: "Sadashivanagar Kitchen & Dining Remodel",
+          locality: "Sadashivanagar",
+          yearLabel: "2025",
+          summary: "Complete kitchen stripping, waterproofing, honed granite counters, and oak joinery.",
+          categorySlug: "civil-home-renovation",
+          imageUrl: "/images/cat-renovation.jpg",
+          imageAlt: "Nivasa Atelier kitchen and home remodel",
+          isFeatured: true,
+          displayOrder: 1,
+        },
+      ],
+    },
+    {
+      slug: "sahyadri-spatial-works",
+      ownerUserId: puneUser.id,
+      businessName: "Sahyadri Spatial Works",
+      tagline: "Residential interiors and structural renovations across Koregaon Park, Baner, and Kothrud in Pune.",
+      overview: "Sahyadri Spatial Works partners with Pune homeowners on apartment renovations, kitchen/bath upgrades, and full-home interiors.",
+      primaryCitySlug: "pune",
+      primaryLocality: "Baner",
+      serviceAreasLabel: "Baner · Serves West & Central Pune",
+      serviceAreas: ["Baner", "Aundh", "Kothrud", "Koregaon Park", "Viman Nagar"],
+      propertyTypes: ["Apartment (2BHK–4BHK)", "Independent House / Villa"],
+      minBudgetLakhs: 10,
+      maxBudgetLakhs: 40,
+      establishedYear: 2019,
+      gstOrRegistrationRef: "27AABCS1120P1Z1",
+      businessPhone: "9822011104",
+      businessEmail: puneEmail,
+      verificationStatus: VerificationStatus.PENDING_REVIEW,
+      verificationChecksJson: { entityChecked: false, portfolioAttested: true },
+      attestationAcceptedAt: new Date("2026-11-28T10:00:00.000Z"),
+      categorySlugs: ["full-home-interiors", "civil-home-renovation"],
+      portfolio: [
+        {
+          title: "Baner 3BHK Kitchen Upgrade",
+          locality: "Baner",
+          yearLabel: "2025",
+          summary: "Turnkey kitchen and utility civil renovation.",
+          categorySlug: "civil-home-renovation",
+          imageUrl: "/images/cat-renovation.jpg",
+          imageAlt: "Baner kitchen renovation project",
+          isFeatured: false,
+          displayOrder: 1,
+        },
+      ],
+    },
+  ];
+
+  const providerMap = new Map<string, string>();
+  for (const p of providersSeed) {
+    const completeness = computeProfileCompleteness({
+      businessName: p.businessName,
+      tagline: p.tagline,
+      overview: p.overview,
+      primaryLocality: p.primaryLocality,
+      serviceAreas: p.serviceAreas,
+      propertyTypes: p.propertyTypes,
+      gstOrRegistrationRef: p.gstOrRegistrationRef,
+      establishedYear: p.establishedYear,
+      categoriesCount: p.categorySlugs.length,
+      approvedPortfolioCount: p.portfolio.length,
+      attestationAccepted: true,
+    });
+
+    const provider = await prisma.providerBusiness.upsert({
+      where: { slug: p.slug },
+      update: { profileCompletenessScore: completeness.score },
+      create: {
+        slug: p.slug,
+        ownerUserId: p.ownerUserId,
+        businessName: p.businessName,
+        tagline: p.tagline,
+        overview: p.overview,
+        primaryCitySlug: p.primaryCitySlug,
+        primaryLocality: p.primaryLocality,
+        serviceAreasLabel: p.serviceAreasLabel,
+        serviceAreas: p.serviceAreas,
+        propertyTypes: p.propertyTypes,
+        minBudgetLakhs: p.minBudgetLakhs,
+        maxBudgetLakhs: p.maxBudgetLakhs,
+        establishedYear: p.establishedYear,
+        gstOrRegistrationRef: p.gstOrRegistrationRef,
+        businessPhone: p.businessPhone,
+        businessEmail: p.businessEmail,
+        verificationStatus: p.verificationStatus,
+        verificationChecksJson: p.verificationChecksJson,
+        attestationAcceptedAt: p.attestationAcceptedAt,
+        isAcceptingLeads: true,
+        profileCompletenessScore: completeness.score,
+      },
+    });
+    providerMap.set(p.slug, provider.id);
+
+    for (const catSlug of p.categorySlugs) {
+      const catId = categoryMap.get(catSlug);
+      if (catId) {
+        await prisma.providerCategory.upsert({
+          where: { providerId_categoryId: { providerId: provider.id, categoryId: catId } },
+          update: {},
+          create: { providerId: provider.id, categoryId: catId },
+        });
+      }
+    }
+
+    const existingItems = await prisma.portfolioItem.count({ where: { providerId: provider.id } });
+    if (existingItems === 0) {
+      for (const item of p.portfolio) {
+        await prisma.portfolioItem.create({
+          data: {
+            providerId: provider.id,
+            categoryId: item.categorySlug ? categoryMap.get(item.categorySlug) ?? null : null,
+            title: item.title,
+            locality: item.locality,
+            yearLabel: item.yearLabel,
+            summary: item.summary,
+            imageUrl: item.imageUrl,
+            imageAlt: item.imageAlt,
+            isFeatured: item.isFeatured,
+            moderationStatus:
+              p.verificationStatus === VerificationStatus.APPROVED
+                ? PortfolioModerationStatus.APPROVED
+                : PortfolioModerationStatus.PENDING,
+            displayOrder: item.displayOrder,
+          },
+        });
+      }
+    }
+
+    await prisma.providerSubscription.upsert({
+      where: { providerId: provider.id },
+      update: {},
+      create: {
+        providerId: provider.id,
+        planCode: SubscriptionPlanCode.PILOT_FREE,
+        status: SubscriptionStatus.PILOT_ACTIVE,
+        priceInr: 0,
+        billingCycleDays: 90,
+        startsAt: new Date("2026-10-15T00:00:00.000Z"),
+        endsAt: new Date("2027-01-15T00:00:00.000Z"),
+        termsAcceptedAt: new Date("2026-10-15T00:00:00.000Z"),
+        notes: "Bengaluru launch pilot cohort — zero-fee trial before paid subscription validation.",
+        updatedByUserId: adminUser.id,
+      },
+    });
+  }
+
+  const existingReq = await prisma.projectRequest.findUnique({
+    where: { referenceCode: "GS-2026-4819" },
+  });
+
+  if (!existingReq) {
+    const interiorsCatId = categoryMap.get("full-home-interiors")!;
+    const koraId = providerMap.get("kora-spatial-studio")!;
+    const nivasaId = providerMap.get("nivasa-atelier")!;
+
+    const req1 = await prisma.projectRequest.create({
+      data: {
+        referenceCode: "GS-2026-4819",
+        contentHash: computeRequestContentHash({
+          phoneOrEmail: "9845012345",
+          citySlug: "bengaluru",
+          categoryId: interiorsCatId,
+          scopeDescription: "3BHK apartment (1,650 sq ft). Looking for full home interiors.",
+        }),
+        categoryId: interiorsCatId,
+        citySlug: "bengaluru",
+        localityText: "Indiranagar, Bengaluru",
+        propertyType: "Apartment (2BHK–4BHK)",
+        projectStage: "Property possession received / ready for work",
+        scopeDescription: "3BHK apartment (1,650 sq ft). Looking for full home interiors including custom wardrobes, kitchen remodel, and living room lighting.",
+        startTiming: "In 1–3 months",
+        budgetRange: "₹15L – ₹30L",
+        customerName: "Rohan Kulkarni",
+        customerPhone: "9845012345",
+        customerEmail: "rohan.kulkarni@example.in",
+        preferredContactMethod: ContactMethod.PHONE,
+        preferredProviderId: koraId,
+        routingStatus: RequestRoutingStatus.ROUTED,
+      },
+    });
+
+    await prisma.consentRecord.create({
+      data: {
+        subjectType: "CUSTOMER_REQUEST",
+        subjectId: req1.id,
+        consentVersion: CONSENT_VERSION,
+        consentText: buildCustomerConsentText("Kora Spatial Studio"),
+        granted: true,
+      },
+    });
+
+    await prisma.providerLeadAssignment.create({
+      data: {
+        requestId: req1.id,
+        providerId: koraId,
+        status: LeadStatus.CONTACTED,
+        routingType: RoutingType.DIRECT_REQUEST,
+        routingReason: "Homeowner requested callback on Kora Spatial Studio profile.",
+        contactAttemptsCount: 1,
+        lastContactedAt: new Date("2026-12-01T11:30:00.000Z"),
+        acknowledgedAt: new Date("2026-12-01T10:15:00.000Z"),
+        providerNote: "Spoke with homeowner; site measurement scheduled for Saturday.",
+      },
+    });
+
+    await prisma.providerLeadAssignment.create({
+      data: {
+        requestId: req1.id,
+        providerId: nivasaId,
+        status: LeadStatus.NEW,
+        routingType: RoutingType.AUTO,
+        routingReason: "Category & East/North Bengaluru service-area fallback.",
+      },
+    });
+  }
+
+  console.log("Backend seed complete.");
+}
+
+main()
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });
+

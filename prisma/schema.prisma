@@ -1,0 +1,430 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum UserRole {
+  CUSTOMER
+  PROVIDER
+  ADMIN
+}
+
+enum VerificationStatus {
+  PENDING_REVIEW
+  CHANGES_REQUESTED
+  APPROVED
+  SUSPENDED
+  REJECTED
+}
+
+enum PortfolioModerationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum SubscriptionPlanCode {
+  PILOT_FREE
+  PRO_MONTHLY
+  PRO_QUARTERLY
+}
+
+enum SubscriptionStatus {
+  PILOT_ACTIVE
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+  EXPIRED
+}
+
+enum ContactMethod {
+  PHONE
+  WHATSAPP
+  EMAIL
+}
+
+enum RequestRoutingStatus {
+  NEW
+  FLAGGED_DUPLICATE
+  ROUTED
+  CLOSED
+  WITHDRAWN
+}
+
+enum RoutingType {
+  AUTO
+  MANUAL
+  DIRECT_REQUEST
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  CONSULTATION_PLANNED
+  PROPOSAL_SENT
+  WON
+  LOST
+  CLOSED_UNQUALIFIED
+}
+
+enum ConsentSubjectType {
+  CUSTOMER_REQUEST
+  PROVIDER_APPLICATION
+}
+
+enum ReportStatus {
+  OPEN
+  INVESTIGATING
+  RESOLVED
+  DISMISSED
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  fullName     String
+  phone        String?
+  role         UserRole @default(CUSTOMER)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sessions              Session[]
+  ownedBusinesses       ProviderBusiness[]
+  assignedLeads         ProviderLeadAssignment[] @relation("AssignedBy")
+  leadStatusChanges     LeadStatusHistory[]
+  subscriptionUpdates   ProviderSubscription[]   @relation("SubscriptionUpdatedBy")
+  resolvedReports       TrustReport[]            @relation("ReportResolvedBy")
+  auditEvents           AuditEvent[]
+
+  @@index([role, isActive])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  userAgent String?
+  ipHash    String?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model ServiceCategory {
+  id               String   @id @default(cuid())
+  slug             String   @unique
+  name             String
+  shortDescription String
+  ctaLabel         String
+  imageUrl         String
+  imageAlt         String
+  displayOrder     Int      @default(0)
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  providers       ProviderCategory[]
+  portfolioItems  PortfolioItem[]
+  projectRequests ProjectRequest[]
+
+  @@index([isActive, displayOrder])
+}
+
+model ServiceCity {
+  id             String   @id @default(cuid())
+  slug           String   @unique
+  name           String
+  state          String
+  localities     String[]
+  isLaunchActive Boolean  @default(true)
+  displayOrder   Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([isLaunchActive, displayOrder])
+}
+
+model ProviderBusiness {
+  id                       String             @id @default(cuid())
+  slug                     String             @unique
+  ownerUserId              String
+  businessName             String
+  tagline                  String
+  overview                 String
+  primaryCitySlug          String
+  primaryLocality          String
+  serviceAreasLabel        String
+  serviceAreas             String[]
+  propertyTypes            String[]
+  minBudgetLakhs           Int
+  maxBudgetLakhs           Int?
+  establishedYear          Int?
+  gstOrRegistrationRef     String?
+  businessPhone            String
+  businessEmail            String
+  verificationStatus       VerificationStatus @default(PENDING_REVIEW)
+  verificationChecksJson   Json               @default("{}")
+  moderationNotes          String?
+  attestationAcceptedAt    DateTime?
+  isAcceptingLeads         Boolean            @default(true)
+  profileCompletenessScore Int                @default(0)
+  createdAt                DateTime           @default(now())
+  updatedAt                DateTime           @updatedAt
+
+  owner             User                     @relation(fields: [ownerUserId], references: [id], onDelete: Restrict)
+  categories        ProviderCategory[]
+  portfolioItems    PortfolioItem[]
+  subscription      ProviderSubscription?
+  leadAssignments   ProviderLeadAssignment[]
+  preferredRequests ProjectRequest[]         @relation("PreferredProvider")
+  reports           TrustReport[]
+
+  @@index([primaryCitySlug, verificationStatus, isAcceptingLeads])
+  @@index([ownerUserId])
+}
+
+model ProviderCategory {
+  providerId String
+  categoryId String
+
+  provider ProviderBusiness @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  category ServiceCategory  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([providerId, categoryId])
+  @@index([categoryId, providerId])
+}
+
+model PortfolioItem {
+  id               String                    @id @default(cuid())
+  providerId       String
+  categoryId       String?
+  title            String
+  locality         String
+  yearLabel        String
+  summary          String?
+  imageUrl         String
+  imageAlt         String
+  isFeatured       Boolean                   @default(false)
+  moderationStatus PortfolioModerationStatus @default(PENDING)
+  moderationReason String?
+  displayOrder     Int                       @default(0)
+  createdAt        DateTime                  @default(now())
+  updatedAt        DateTime                  @updatedAt
+
+  provider ProviderBusiness @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  category ServiceCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([providerId, moderationStatus, displayOrder])
+}
+
+model ProviderSubscription {
+  id              String               @id @default(cuid())
+  providerId      String               @unique
+  planCode        SubscriptionPlanCode @default(PILOT_FREE)
+  status          SubscriptionStatus   @default(PILOT_ACTIVE)
+  priceInr        Int                  @default(0)
+  billingCycleDays Int                 @default(30)
+  startsAt        DateTime             @default(now())
+  endsAt          DateTime?
+  externalRef     String?
+  termsAcceptedAt DateTime?
+  notes           String?
+  updatedByUserId String?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  provider  ProviderBusiness @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  updatedBy User?            @relation("SubscriptionUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([status, endsAt])
+}
+
+model ProjectRequest {
+  id                            String               @id @default(cuid())
+  referenceCode                 String               @unique
+  idempotencyKey                String?              @unique
+  contentHash                   String
+  categoryId                    String
+  citySlug                      String
+  localityText                  String
+  propertyType                  String?
+  projectStage                  String
+  scopeDescription              String
+  startTiming                   String
+  budgetRange                   String
+  customerName                  String
+  customerPhone                 String
+  customerEmail                 String?
+  preferredContactMethod        ContactMethod        @default(PHONE)
+  preferredProviderId           String?
+  routingStatus                 RequestRoutingStatus @default(NEW)
+  duplicateOfRequestId          String?
+  flagReason                    String?
+  customerConfirmationTokenHash String?
+  customerConfirmedAt           DateTime?
+  customerConfirmationMethod    String?
+  createdAt                     DateTime             @default(now())
+  updatedAt                     DateTime             @updatedAt
+
+  category          ServiceCategory          @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  preferredProvider ProviderBusiness?        @relation("PreferredProvider", fields: [preferredProviderId], references: [id], onDelete: SetNull)
+  assignments       ProviderLeadAssignment[]
+
+  @@index([citySlug, routingStatus, createdAt])
+  @@index([contentHash, createdAt])
+  @@index([categoryId])
+}
+
+model ProviderLeadAssignment {
+  id                   String      @id @default(cuid())
+  requestId            String
+  providerId           String
+  status               LeadStatus  @default(NEW)
+  routingType          RoutingType @default(AUTO)
+  routingReason        String?
+  assignedByUserId     String?
+  contactAttemptsCount Int         @default(0)
+  lastContactedAt      DateTime?
+  lossReason           String?
+  providerNote         String?
+  acknowledgedAt       DateTime?
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
+
+  request       ProjectRequest      @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  provider      ProviderBusiness    @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  assignedBy    User?               @relation("AssignedBy", fields: [assignedByUserId], references: [id], onDelete: SetNull)
+  statusHistory LeadStatusHistory[]
+
+  @@unique([requestId, providerId])
+  @@index([providerId, status, createdAt])
+  @@index([requestId])
+}
+
+model LeadStatusHistory {
+  id              String      @id @default(cuid())
+  assignmentId    String
+  fromStatus      LeadStatus?
+  toStatus        LeadStatus
+  changedByUserId String?
+  note            String?
+  createdAt       DateTime    @default(now())
+
+  assignment ProviderLeadAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  changedBy  User?                  @relation(fields: [changedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([assignmentId, createdAt])
+}
+
+model ConsentRecord {
+  id             String             @id @default(cuid())
+  subjectType    ConsentSubjectType
+  subjectId      String
+  consentVersion String
+  consentText    String
+  granted        Boolean
+  ipHash         String?
+  createdAt      DateTime           @default(now())
+
+  @@index([subjectType, subjectId])
+}
+
+model TrustReport {
+  id                 String       @id @default(cuid())
+  referenceCode      String       @unique
+  reporterRole       String
+  reporterContact    String?
+  targetProviderId   String?
+  relatedRequestCode String?
+  reasonCategory     String
+  details            String
+  status             ReportStatus @default(OPEN)
+  resolutionNote     String?
+  resolvedByUserId   String?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  targetProvider ProviderBusiness? @relation(fields: [targetProviderId], references: [id], onDelete: SetNull)
+  resolvedBy     User?             @relation("ReportResolvedBy", fields: [resolvedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([targetProviderId])
+}
+
+model CityInterestWaitlist {
+  id           String   @id @default(cuid())
+  cityName     String
+  categorySlug String?
+  contactEmail String
+  notes        String?
+  createdAt    DateTime @default(now())
+
+  @@index([cityName, createdAt])
+}
+
+model NotificationOutbox {
+  id               String             @id @default(cuid())
+  channel          String             @default("EMAIL")
+  recipientType    String
+  recipientAddress String
+  templateKey      String
+  payloadJson      Json
+  status           NotificationStatus @default(PENDING)
+  attempts         Int                @default(0)
+  lastError        String?
+  nextAttemptAt    DateTime           @default(now())
+  sentAt           DateTime?
+  createdAt        DateTime           @default(now())
+
+  @@index([status, nextAttemptAt])
+}
+
+model AuditEvent {
+  id           String   @id @default(cuid())
+  actorUserId  String?
+  actorRole    String
+  action       String
+  entityType   String
+  entityId     String
+  reason       String?
+  metadataJson Json     @default("{}")
+  createdAt    DateTime @default(now())
+
+  actor User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId, createdAt])
+  @@index([createdAt])
+}
+
+model AnalyticsEvent {
+  id           String   @id @default(cuid())
+  eventName    String
+  source       String?
+  deviceClass  String?
+  citySlug     String?
+  categorySlug String?
+  providerId   String?
+  requestId    String?
+  metadataJson Json     @default("{}")
+  createdAt    DateTime @default(now())
+
+  @@index([eventName, createdAt])
+  @@index([citySlug, categorySlug, createdAt])
+}
+
