@@ -198,11 +198,22 @@ async function main() {
       minBudgetLakhs: 12,
       maxBudgetLakhs: 45,
       establishedYear: 2018,
+      websiteUrl: "https://koraspatial.in",
       gstOrRegistrationRef: "29AABCK4819Q1Z5",
       businessPhone: "9845011101",
       businessEmail: koraEmail,
+      coFounderName: "Arjun Menon",
+      coFounderPhone: "9845011199",
+      coFounderEmail: "arjun@koraspatial.in",
       verificationStatus: VerificationStatus.APPROVED,
-      verificationChecksJson: { entityChecked: true, portfolioAttested: true, checkedAt: "2026-10-12T10:00:00.000Z", checkedBy: adminUser.email },
+      verificationChecksJson: {
+        entityChecked: true,
+        portfolioAttested: true,
+        previousWorksReviewed: true,
+        contentSafetyChecked: true,
+        checkedAt: "2026-10-12T10:00:00.000Z",
+        checkedBy: adminUser.email,
+      },
       attestationAcceptedAt: new Date("2026-10-10T09:00:00.000Z"),
       categorySlugs: ["full-home-interiors", "civil-home-renovation"],
       portfolio: [
@@ -210,10 +221,18 @@ async function main() {
           title: "12th Main 3BHK Residence",
           locality: "Indiranagar",
           yearLabel: "2025",
+          budgetLabel: "₹24L",
           summary: "Full-home timber joinery, lime-washed walls, and daylight optimization for a 1,850 sq ft apartment.",
           categorySlug: "full-home-interiors",
           imageUrl: "/images/cat-interiors.jpg",
+          images: ["/images/cat-interiors.jpg", "/images/cat-renovation.jpg", "/images/portfolio-courtyard-villa.jpg"],
           imageAlt: "Kora Spatial Studio living room project in Indiranagar",
+          proposalDocUrl: "/privacy",
+          estimationDocUrl: "/privacy",
+          agreementDocUrl: "/privacy",
+          completionDocUrl: "/privacy",
+          clientTestimonial: "Weekly milestone schedules and site supervision kept carpentry and electrical finish right on budget.",
+          clientName: "Siddharth & Kavya Nair",
           isFeatured: false,
           displayOrder: 1,
         },
@@ -221,10 +240,18 @@ async function main() {
           title: "3rd Block Kitchen & Civil Remodel",
           locality: "Koramangala",
           yearLabel: "2024",
+          budgetLabel: "₹14L",
           summary: "Load-bearing lintel reinforcement, honed granite worktops, and concealed plumbing overhaul.",
           categorySlug: "civil-home-renovation",
           imageUrl: "/images/cat-renovation.jpg",
+          images: ["/images/cat-renovation.jpg", "/images/cat-interiors.jpg"],
           imageAlt: "Koramangala Kitchen & Dining Remodel",
+          proposalDocUrl: "/privacy",
+          estimationDocUrl: "/privacy",
+          agreementDocUrl: "/privacy",
+          completionDocUrl: "/privacy",
+          clientTestimonial: "Clean structural waterproofing and zero surprises on the itemized BOQ.",
+          clientName: "Priya Deshpande",
           isFeatured: false,
           displayOrder: 2,
         },
@@ -232,10 +259,18 @@ async function main() {
           title: "Terracotta Courtyard Residence",
           locality: "Sadashivanagar",
           yearLabel: "2025",
+          budgetLabel: "₹42L",
           summary: "Structural wall reconfiguration, custom teak louvers, and lime-plaster finishes across a 3,200 sq ft duplex in Sadashivanagar.",
           categorySlug: "full-home-interiors",
           imageUrl: "/images/portfolio-courtyard-villa.jpg",
+          images: ["/images/portfolio-courtyard-villa.jpg", "/images/hero-courtyard.jpg", "/images/cat-interiors.jpg"],
           imageAlt: "Sadashivanagar Courtyard Villa",
+          proposalDocUrl: "/privacy",
+          estimationDocUrl: "/privacy",
+          agreementDocUrl: "/privacy",
+          completionDocUrl: "/privacy",
+          clientTestimonial: "The courtyard daylighting and custom teak joinery transformed our duplex.",
+          clientName: "Raghavendra Rao",
           isFeatured: true,
           displayOrder: 3,
         },
@@ -366,11 +401,19 @@ async function main() {
 
     const provider = await prisma.providerBusiness.upsert({
       where: { slug: p.slug },
-      update: { profileCompletenessScore: completeness.score },
+      update: {
+        profileCompletenessScore: completeness.score,
+        websiteUrl: "websiteUrl" in p ? (p.websiteUrl as string) : null,
+        coFounderName: "coFounderName" in p ? (p.coFounderName as string) : null,
+        coFounderPhone: "coFounderPhone" in p ? (p.coFounderPhone as string) : null,
+        coFounderEmail: "coFounderEmail" in p ? (p.coFounderEmail as string) : null,
+        verificationChecksJson: p.verificationChecksJson,
+      },
       create: {
         slug: p.slug,
         ownerUserId: p.ownerUserId,
         businessName: p.businessName,
+        websiteUrl: "websiteUrl" in p ? (p.websiteUrl as string) : null,
         tagline: p.tagline,
         overview: p.overview,
         primaryCitySlug: p.primaryCitySlug,
@@ -384,6 +427,9 @@ async function main() {
         gstOrRegistrationRef: p.gstOrRegistrationRef,
         businessPhone: p.businessPhone,
         businessEmail: p.businessEmail,
+        coFounderName: "coFounderName" in p ? (p.coFounderName as string) : null,
+        coFounderPhone: "coFounderPhone" in p ? (p.coFounderPhone as string) : null,
+        coFounderEmail: "coFounderEmail" in p ? (p.coFounderEmail as string) : null,
         verificationStatus: p.verificationStatus,
         verificationChecksJson: p.verificationChecksJson,
         attestationAcceptedAt: p.attestationAcceptedAt,
@@ -392,6 +438,34 @@ async function main() {
       },
     });
     providerMap.set(p.slug, provider.id);
+
+    await prisma.providerMember.upsert({
+      where: { providerId_email: { providerId: provider.id, email: p.businessEmail } },
+      update: {},
+      create: {
+        providerId: provider.id,
+        name: p.businessName,
+        email: p.businessEmail,
+        phone: p.businessPhone,
+        role: "OWNER",
+        status: "ACTIVE",
+      },
+    });
+
+    if ("coFounderEmail" in p && p.coFounderEmail && p.coFounderName) {
+      await prisma.providerMember.upsert({
+        where: { providerId_email: { providerId: provider.id, email: p.coFounderEmail as string } },
+        update: {},
+        create: {
+          providerId: provider.id,
+          name: p.coFounderName as string,
+          email: p.coFounderEmail as string,
+          phone: (p.coFounderPhone as string) || null,
+          role: "ADMIN",
+          status: "ACTIVE",
+        },
+      });
+    }
 
     for (const catSlug of p.categorySlugs) {
       const catId = categoryMap.get(catSlug);
@@ -404,9 +478,35 @@ async function main() {
       }
     }
 
-    const existingItems = await prisma.portfolioItem.count({ where: { providerId: provider.id } });
-    if (existingItems === 0) {
-      for (const item of p.portfolio) {
+    for (const item of p.portfolio) {
+      const existingItem = await prisma.portfolioItem.findFirst({
+        where: { providerId: provider.id, title: item.title },
+      });
+      const richItem = item as typeof item & {
+        budgetLabel?: string;
+        images?: string[];
+        proposalDocUrl?: string;
+        estimationDocUrl?: string;
+        agreementDocUrl?: string;
+        completionDocUrl?: string;
+        clientTestimonial?: string;
+        clientName?: string;
+      };
+      if (existingItem) {
+        await prisma.portfolioItem.update({
+          where: { id: existingItem.id },
+          data: {
+            budgetLabel: richItem.budgetLabel ?? existingItem.budgetLabel,
+            imagesJson: richItem.images ?? [item.imageUrl],
+            proposalDocUrl: richItem.proposalDocUrl ?? existingItem.proposalDocUrl,
+            estimationDocUrl: richItem.estimationDocUrl ?? existingItem.estimationDocUrl,
+            agreementDocUrl: richItem.agreementDocUrl ?? existingItem.agreementDocUrl,
+            completionDocUrl: richItem.completionDocUrl ?? existingItem.completionDocUrl,
+            clientTestimonial: richItem.clientTestimonial ?? existingItem.clientTestimonial,
+            clientName: richItem.clientName ?? existingItem.clientName,
+          },
+        });
+      } else {
         await prisma.portfolioItem.create({
           data: {
             providerId: provider.id,
@@ -414,9 +514,17 @@ async function main() {
             title: item.title,
             locality: item.locality,
             yearLabel: item.yearLabel,
+            budgetLabel: richItem.budgetLabel ?? null,
             summary: item.summary,
             imageUrl: item.imageUrl,
             imageAlt: item.imageAlt,
+            imagesJson: richItem.images ?? [item.imageUrl],
+            proposalDocUrl: richItem.proposalDocUrl ?? null,
+            estimationDocUrl: richItem.estimationDocUrl ?? null,
+            agreementDocUrl: richItem.agreementDocUrl ?? null,
+            completionDocUrl: richItem.completionDocUrl ?? null,
+            clientTestimonial: richItem.clientTestimonial ?? null,
+            clientName: richItem.clientName ?? null,
             isFeatured: item.isFeatured,
             moderationStatus:
               p.verificationStatus === VerificationStatus.APPROVED

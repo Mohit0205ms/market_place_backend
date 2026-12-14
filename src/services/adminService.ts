@@ -134,6 +134,12 @@ export async function moderateProvider(params: {
             input.entityChecked ??
             (nextStatus === VerificationStatus.APPROVED ? true : Boolean(existingChecks.entityChecked)),
           portfolioAttested: input.portfolioAttested ?? Boolean(existingChecks.portfolioAttested),
+          previousWorksReviewed:
+            input.previousWorksReviewed ??
+            (nextStatus === VerificationStatus.APPROVED ? true : Boolean(existingChecks.previousWorksReviewed)),
+          contentSafetyChecked:
+            input.contentSafetyChecked ??
+            (nextStatus === VerificationStatus.APPROVED ? true : Boolean(existingChecks.contentSafetyChecked)),
           checkedAt: new Date().toISOString(),
         },
       },

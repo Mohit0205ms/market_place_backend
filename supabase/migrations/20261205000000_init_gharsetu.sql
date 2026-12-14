@@ -113,19 +113,40 @@ CREATE TABLE "ProviderBusiness" (
     "minBudgetLakhs" INTEGER NOT NULL,
     "maxBudgetLakhs" INTEGER,
     "establishedYear" INTEGER,
+    "websiteUrl" TEXT,
     "gstOrRegistrationRef" TEXT,
     "businessPhone" TEXT NOT NULL,
     "businessEmail" TEXT NOT NULL,
+    "coFounderName" TEXT,
+    "coFounderPhone" TEXT,
+    "coFounderEmail" TEXT,
     "verificationStatus" "VerificationStatus" NOT NULL DEFAULT 'PENDING_REVIEW',
     "verificationChecksJson" JSONB NOT NULL DEFAULT '{}',
     "moderationNotes" TEXT,
     "attestationAcceptedAt" TIMESTAMP(3),
     "isAcceptingLeads" BOOLEAN NOT NULL DEFAULT true,
     "profileCompletenessScore" INTEGER NOT NULL DEFAULT 0,
+    "deletionRequestedAt" TIMESTAMP(3),
+    "deletionReason" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "ProviderBusiness_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "ProviderMember" (
+    "id" TEXT NOT NULL,
+    "providerId" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "email" TEXT NOT NULL,
+    "phone" TEXT,
+    "role" TEXT NOT NULL DEFAULT 'MANAGER',
+    "status" TEXT NOT NULL DEFAULT 'INVITED',
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "ProviderMember_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -144,9 +165,17 @@ CREATE TABLE "PortfolioItem" (
     "title" TEXT NOT NULL,
     "locality" TEXT NOT NULL,
     "yearLabel" TEXT NOT NULL,
+    "budgetLabel" TEXT,
     "summary" TEXT,
     "imageUrl" TEXT NOT NULL,
     "imageAlt" TEXT NOT NULL,
+    "imagesJson" JSONB NOT NULL DEFAULT '[]',
+    "proposalDocUrl" TEXT,
+    "estimationDocUrl" TEXT,
+    "agreementDocUrl" TEXT,
+    "completionDocUrl" TEXT,
+    "clientTestimonial" TEXT,
+    "clientName" TEXT,
     "isFeatured" BOOLEAN NOT NULL DEFAULT false,
     "moderationStatus" "PortfolioModerationStatus" NOT NULL DEFAULT 'PENDING',
     "moderationReason" TEXT,
@@ -186,9 +215,11 @@ CREATE TABLE "ProjectRequest" (
     "categoryId" TEXT NOT NULL,
     "citySlug" TEXT NOT NULL,
     "localityText" TEXT NOT NULL,
+    "siteAddress" TEXT,
     "propertyType" TEXT,
     "projectStage" TEXT NOT NULL,
     "scopeDescription" TEXT NOT NULL,
+    "mediaAttachmentsJson" JSONB NOT NULL DEFAULT '[]',
     "startTiming" TEXT NOT NULL,
     "budgetRange" TEXT NOT NULL,
     "customerName" TEXT NOT NULL,
@@ -214,6 +245,14 @@ CREATE TABLE "ProviderLeadAssignment" (
     "requestId" TEXT NOT NULL,
     "providerId" TEXT NOT NULL,
     "status" "LeadStatus" NOT NULL DEFAULT 'NEW',
+    "brandDecision" TEXT NOT NULL DEFAULT 'PENDING',
+    "isStarred" BOOLEAN NOT NULL DEFAULT false,
+    "chatStartedAt" TIMESTAMP(3),
+    "siteVisitType" TEXT,
+    "siteVisitScheduledAt" TIMESTAMP(3),
+    "siteVisitMeetingLink" TEXT,
+    "siteVisitNotes" TEXT,
+    "siteVisitCompletedAt" TIMESTAMP(3),
     "routingType" "RoutingType" NOT NULL DEFAULT 'AUTO',
     "routingReason" TEXT,
     "assignedByUserId" TEXT,
@@ -226,6 +265,60 @@ CREATE TABLE "ProviderLeadAssignment" (
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "ProviderLeadAssignment_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "LeadMessage" (
+    "id" TEXT NOT NULL,
+    "assignmentId" TEXT NOT NULL,
+    "senderRole" TEXT NOT NULL,
+    "senderName" TEXT NOT NULL,
+    "message" TEXT NOT NULL,
+    "attachmentsJson" JSONB NOT NULL DEFAULT '[]',
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "LeadMessage_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "EstimateProposal" (
+    "id" TEXT NOT NULL,
+    "assignmentId" TEXT NOT NULL,
+    "version" INTEGER NOT NULL DEFAULT 1,
+    "title" TEXT NOT NULL,
+    "amountInr" INTEGER NOT NULL,
+    "summary" TEXT NOT NULL,
+    "lineItemsJson" JSONB NOT NULL DEFAULT '[]',
+    "documentUrl" TEXT,
+    "status" TEXT NOT NULL DEFAULT 'SENT',
+    "revisionReason" TEXT,
+    "brandSignedAt" TIMESTAMP(3),
+    "brandSignName" TEXT,
+    "clientSignedAt" TIMESTAMP(3),
+    "clientSignName" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "EstimateProposal_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "ProjectAgreement" (
+    "id" TEXT NOT NULL,
+    "assignmentId" TEXT NOT NULL,
+    "estimateId" TEXT NOT NULL,
+    "agreementCode" TEXT NOT NULL,
+    "title" TEXT NOT NULL,
+    "termsText" TEXT NOT NULL,
+    "amountInr" INTEGER NOT NULL,
+    "brandSignedAt" TIMESTAMP(3),
+    "brandSignName" TEXT,
+    "clientSignedAt" TIMESTAMP(3),
+    "clientSignName" TEXT,
+    "status" TEXT NOT NULL DEFAULT 'ACTIVE_SIGNED',
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "ProjectAgreement_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -369,6 +462,12 @@ CREATE INDEX "ProviderBusiness_primaryCitySlug_verificationStatus_isAccep_idx" O
 CREATE INDEX "ProviderBusiness_ownerUserId_idx" ON "ProviderBusiness"("ownerUserId");
 
 -- CreateIndex
+CREATE INDEX "ProviderMember_providerId_idx" ON "ProviderMember"("providerId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "ProviderMember_providerId_email_key" ON "ProviderMember"("providerId", "email");
+
+-- CreateIndex
 CREATE INDEX "ProviderCategory_categoryId_providerId_idx" ON "ProviderCategory"("categoryId", "providerId");
 
 -- CreateIndex
@@ -403,6 +502,18 @@ CREATE INDEX "ProviderLeadAssignment_requestId_idx" ON "ProviderLeadAssignment"(
 
 -- CreateIndex
 CREATE UNIQUE INDEX "ProviderLeadAssignment_requestId_providerId_key" ON "ProviderLeadAssignment"("requestId", "providerId");
+
+-- CreateIndex
+CREATE INDEX "LeadMessage_assignmentId_createdAt_idx" ON "LeadMessage"("assignmentId", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "EstimateProposal_assignmentId_version_idx" ON "EstimateProposal"("assignmentId", "version");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "ProjectAgreement_assignmentId_key" ON "ProjectAgreement"("assignmentId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "ProjectAgreement_agreementCode_key" ON "ProjectAgreement"("agreementCode");
 
 -- CreateIndex
 CREATE INDEX "LeadStatusHistory_assignmentId_createdAt_idx" ON "LeadStatusHistory"("assignmentId", "createdAt");
@@ -444,6 +555,9 @@ ALTER TABLE "Session" ADD CONSTRAINT "Session_userId_fkey" FOREIGN KEY ("userId"
 ALTER TABLE "ProviderBusiness" ADD CONSTRAINT "ProviderBusiness_ownerUserId_fkey" FOREIGN KEY ("ownerUserId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "ProviderMember" ADD CONSTRAINT "ProviderMember_providerId_fkey" FOREIGN KEY ("providerId") REFERENCES "ProviderBusiness"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "ProviderCategory" ADD CONSTRAINT "ProviderCategory_providerId_fkey" FOREIGN KEY ("providerId") REFERENCES "ProviderBusiness"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
@@ -475,6 +589,15 @@ ALTER TABLE "ProviderLeadAssignment" ADD CONSTRAINT "ProviderLeadAssignment_prov
 
 -- AddForeignKey
 ALTER TABLE "ProviderLeadAssignment" ADD CONSTRAINT "ProviderLeadAssignment_assignedByUserId_fkey" FOREIGN KEY ("assignedByUserId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "LeadMessage" ADD CONSTRAINT "LeadMessage_assignmentId_fkey" FOREIGN KEY ("assignmentId") REFERENCES "ProviderLeadAssignment"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "EstimateProposal" ADD CONSTRAINT "EstimateProposal_assignmentId_fkey" FOREIGN KEY ("assignmentId") REFERENCES "ProviderLeadAssignment"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ProjectAgreement" ADD CONSTRAINT "ProjectAgreement_assignmentId_fkey" FOREIGN KEY ("assignmentId") REFERENCES "ProviderLeadAssignment"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "LeadStatusHistory" ADD CONSTRAINT "LeadStatusHistory_assignmentId_fkey" FOREIGN KEY ("assignmentId") REFERENCES "ProviderLeadAssignment"("id") ON DELETE CASCADE ON UPDATE CASCADE;

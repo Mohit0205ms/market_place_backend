@@ -161,111 +161,117 @@ export async function submitProjectRequest(params: {
       ? RequestRoutingStatus.ROUTED
       : RequestRoutingStatus.NEW;
 
-  const created = await prisma.$transaction(async (tx) => {
-    const reqRecord = await tx.projectRequest.create({
-      data: {
-        referenceCode,
-        idempotencyKey: params.idempotencyKey || null,
-        contentHash,
-        categoryId: category.id,
-        citySlug: input.citySlug.toLowerCase(),
-        localityText: input.localityText,
-        propertyType: input.propertyType || null,
-        projectStage: input.projectStage,
-        scopeDescription: input.scopeDescription,
-        startTiming: input.startTiming,
-        budgetRange: input.budgetRange,
-        customerName: input.customerName,
-        customerPhone: normalizedPhone,
-        customerEmail: input.customerEmail || null,
-        preferredContactMethod: input.preferredContactMethod as ContactMethod,
-        preferredProviderId: preferredProvider?.id ?? null,
-        routingStatus,
-        duplicateOfRequestId: likelyDuplicate?.id ?? null,
-        flagReason: likelyDuplicate
-          ? `Possible duplicate of ${likelyDuplicate.referenceCode} within 24h window.`
-          : null,
-        customerConfirmationTokenHash: confirmTokenHash,
-      },
-    });
-
-    await tx.consentRecord.create({
-      data: {
-        subjectType: "CUSTOMER_REQUEST",
-        subjectId: reqRecord.id,
-        consentVersion: CONSENT_VERSION,
-        consentText: buildCustomerConsentText(preferredProvider?.businessName),
-        granted: true,
-        ipHash: params.ipHash || null,
-      },
-    });
-
-    for (const sp of selectedProviders) {
-      const assignment = await tx.providerLeadAssignment.create({
+  const created = await prisma.$transaction(
+    async (tx) => {
+      const reqRecord = await tx.projectRequest.create({
         data: {
-          requestId: reqRecord.id,
-          providerId: sp.id,
-          status: LeadStatus.NEW,
-          routingType: sp.routingType,
-          routingReason: sp.routingReason,
-        },
-      });
-
-      await tx.leadStatusHistory.create({
-        data: {
-          assignmentId: assignment.id,
-          fromStatus: null,
-          toStatus: LeadStatus.NEW,
-          note: sp.routingReason,
-        },
-      });
-
-      await tx.notificationOutbox.create({
-        data: {
-          channel: "EMAIL",
-          recipientType: "PROVIDER",
-          recipientAddress: sp.businessEmail,
-          templateKey: "new_lead_assigned",
-          payloadJson: {
-            referenceCode,
-            categorySlug: category.slug,
-            citySlug: input.citySlug.toLowerCase(),
-            inboxUrl: "/provider/leads",
-          },
-        },
-      });
-    }
-
-    await tx.analyticsEvent.create({
-      data: {
-        eventName: "project_request_submitted",
-        deviceClass: params.deviceClass || "web",
-        citySlug: input.citySlug.toLowerCase(),
-        categorySlug: category.slug,
-        providerId: preferredProvider?.id ?? null,
-        requestId: reqRecord.id,
-        metadataJson: {
+          referenceCode,
+          idempotencyKey: params.idempotencyKey || null,
+          contentHash,
+          categoryId: category.id,
+          citySlug: input.citySlug.toLowerCase(),
+          localityText: input.localityText,
+          siteAddress: input.siteAddress || null,
+          propertyType: input.propertyType || null,
+          projectStage: input.projectStage,
+          scopeDescription: input.scopeDescription,
+          mediaAttachmentsJson: input.mediaAttachments,
+          startTiming: input.startTiming,
+          budgetRange: input.budgetRange,
+          customerName: input.customerName,
+          customerPhone: normalizedPhone,
+          customerEmail: input.customerEmail || null,
+          preferredContactMethod: input.preferredContactMethod as ContactMethod,
+          preferredProviderId: preferredProvider?.id ?? null,
           routingStatus,
-          routedCount: selectedProviders.length,
-          consentGranted: true,
+          duplicateOfRequestId: likelyDuplicate?.id ?? null,
+          flagReason: likelyDuplicate
+            ? `Possible duplicate of ${likelyDuplicate.referenceCode} within 24h window.`
+            : null,
+          customerConfirmationTokenHash: confirmTokenHash,
+          ...(selectedProviders.length > 0
+            ? {
+                assignments: {
+                  create: selectedProviders.map((sp) => ({
+                    providerId: sp.id,
+                    status: LeadStatus.NEW,
+                    routingType: sp.routingType,
+                    routingReason: sp.routingReason,
+                    statusHistory: {
+                      create: {
+                        fromStatus: null,
+                        toStatus: LeadStatus.NEW,
+                        note: sp.routingReason,
+                      },
+                    },
+                  })),
+                },
+              }
+            : {}),
         },
-      },
-    });
+      });
 
-    if (selectedProviders.length > 0) {
-      await tx.analyticsEvent.create({
-        data: {
-          eventName: "project_request_routed",
+      const analyticsRows = [
+        {
+          eventName: "project_request_submitted",
+          deviceClass: params.deviceClass || "web",
           citySlug: input.citySlug.toLowerCase(),
           categorySlug: category.slug,
+          providerId: preferredProvider?.id ?? null,
           requestId: reqRecord.id,
-          metadataJson: { providerCount: selectedProviders.length, manualOrAuto: "auto" },
+          metadataJson: {
+            routingStatus,
+            routedCount: selectedProviders.length,
+            consentGranted: true,
+          },
         },
-      });
-    }
+        ...(selectedProviders.length > 0
+          ? [
+              {
+                eventName: "project_request_routed",
+                citySlug: input.citySlug.toLowerCase(),
+                categorySlug: category.slug,
+                requestId: reqRecord.id,
+                metadataJson: { providerCount: selectedProviders.length, manualOrAuto: "auto" },
+              },
+            ]
+          : []),
+      ];
 
-    return reqRecord;
-  });
+      await Promise.all([
+        tx.consentRecord.create({
+          data: {
+            subjectType: "CUSTOMER_REQUEST",
+            subjectId: reqRecord.id,
+            consentVersion: CONSENT_VERSION,
+            consentText: buildCustomerConsentText(preferredProvider?.businessName),
+            granted: true,
+            ipHash: params.ipHash || null,
+          },
+        }),
+        selectedProviders.length > 0
+          ? tx.notificationOutbox.createMany({
+              data: selectedProviders.map((sp) => ({
+                channel: "EMAIL",
+                recipientType: "PROVIDER",
+                recipientAddress: sp.businessEmail,
+                templateKey: "new_lead_assigned",
+                payloadJson: {
+                  referenceCode,
+                  categorySlug: category.slug,
+                  citySlug: input.citySlug.toLowerCase(),
+                  inboxUrl: "/provider/leads",
+                },
+              })),
+            })
+          : Promise.resolve(),
+        tx.analyticsEvent.createMany({ data: analyticsRows }),
+      ]);
+
+      return reqRecord;
+    },
+    { maxWait: 10000, timeout: 20000 }
+  );
 
   void processPendingOutboxBatch(10).catch((err) => {
     console.warn("Outbox flush deferred:", err);
@@ -282,6 +288,7 @@ export async function submitProjectRequest(params: {
     routingStatus: created.routingStatus,
     routedCount: selectedProviders.length,
     confirmationPath: `/request/confirm?ref=${encodeURIComponent(created.referenceCode)}&token=${rawConfirmToken}`,
+    enquiryPortalPath: `/enquiry/${encodeURIComponent(created.referenceCode)}?token=${rawConfirmToken}`,
     idempotentReplay: false,
   };
 }

@@ -20,8 +20,38 @@ export const BUDGET_RANGES = [
 ] as const;
 
 export const PROPERTY_TYPES = [
+  "Apartment",
+  "Independent House",
+  "Villa",
   "Apartment (2BHK–4BHK)",
   "Independent House / Villa",
+] as const;
+
+export const PROPERTY_TYPES_DISPLAY = [
+  "Apartment",
+  "Independent House",
+  "Villa",
+] as const;
+
+export const BRAND_LEAD_DECISIONS = [
+  "PENDING",
+  "ACCEPTED",
+  "DECLINED",
+  "NEGOTIATION",
+] as const;
+
+export type BrandLeadDecision = (typeof BRAND_LEAD_DECISIONS)[number];
+
+export const MEMBER_ROLES = [
+  "OWNER",
+  "ADMIN",
+  "MANAGER",
+  "VIEWER",
+] as const;
+
+export const SITE_VISIT_TYPES = [
+  "ONLINE_VIDEO",
+  "MANUAL_ONSITE",
 ] as const;
 
 export const REPORT_REASONS = [

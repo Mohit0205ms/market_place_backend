@@ -63,125 +63,162 @@ export async function submitProviderApplication(rawInput: unknown, ipHash?: stri
 
   const catSlugToId = new Map(categories.map((c) => [c.slug, c.id]));
 
-  const created = await prisma.$transaction(async (tx) => {
-    const user = await tx.user.create({
-      data: {
-        email: input.email,
-        passwordHash: hashPassword(input.password),
-        fullName: input.fullName,
-        phone: input.businessPhone,
-        role: UserRole.PROVIDER,
-      },
-    });
-
-    const provider = await tx.providerBusiness.create({
-      data: {
-        slug: uniqueSlug,
-        ownerUserId: user.id,
-        businessName: input.businessName,
-        tagline: input.tagline,
-        overview: input.overview,
-        primaryCitySlug: input.primaryCitySlug.toLowerCase(),
-        primaryLocality: input.primaryLocality,
-        serviceAreasLabel: input.serviceAreasLabel,
-        serviceAreas: input.serviceAreas,
-        propertyTypes: input.propertyTypes,
-        minBudgetLakhs: input.minBudgetLakhs,
-        maxBudgetLakhs: input.maxBudgetLakhs ?? null,
-        establishedYear: input.establishedYear ?? null,
-        gstOrRegistrationRef: input.gstOrRegistrationRef || null,
-        businessPhone: input.businessPhone,
-        businessEmail: input.email,
-        verificationStatus: VerificationStatus.PENDING_REVIEW,
-        verificationChecksJson: { entityChecked: false, portfolioAttested: true },
-        attestationAcceptedAt: new Date(),
-        isAcceptingLeads: true,
-        profileCompletenessScore: completeness.score,
-      },
-    });
-
-    await tx.providerCategory.createMany({
-      data: categories.map((c) => ({ providerId: provider.id, categoryId: c.id })),
-    });
-
-    for (let i = 0; i < input.portfolioItems.length; i++) {
-      const item = input.portfolioItems[i]!;
-      await tx.portfolioItem.create({
+  const created = await prisma.$transaction(
+    async (tx) => {
+      const user = await tx.user.create({
         data: {
-          providerId: provider.id,
-          categoryId: item.categorySlug ? catSlugToId.get(item.categorySlug) ?? null : null,
-          title: item.title,
-          locality: item.locality,
-          yearLabel: item.yearLabel,
-          summary: item.summary || null,
-          imageUrl: item.imageUrl,
-          imageAlt: item.imageAlt,
-          isFeatured: i === 0,
-          moderationStatus: PortfolioModerationStatus.PENDING,
-          displayOrder: i + 1,
+          email: input.email,
+          passwordHash: hashPassword(input.password),
+          fullName: input.fullName,
+          phone: input.businessPhone,
+          role: UserRole.PROVIDER,
         },
       });
-    }
 
-    await tx.providerSubscription.create({
-      data: {
-        providerId: provider.id,
-        planCode: SubscriptionPlanCode.PILOT_FREE,
-        status: SubscriptionStatus.PILOT_ACTIVE,
-        priceInr: 0,
-        billingCycleDays: 90,
-        termsAcceptedAt: new Date(),
-        notes: "Initial pilot onboarding entitlement (no payment charged).",
-      },
-    });
-
-    await tx.consentRecord.create({
-      data: {
-        subjectType: "PROVIDER_APPLICATION",
-        subjectId: provider.id,
-        consentVersion: CONSENT_VERSION,
-        consentText:
-          "I confirm that all business details are accurate and that our firm holds rights to publish all submitted project photographs.",
-        granted: true,
-        ipHash: ipHash || null,
-      },
-    });
-
-    await tx.auditEvent.create({
-      data: {
-        actorUserId: user.id,
-        actorRole: UserRole.PROVIDER,
-        action: "PROVIDER_APPLICATION_SUBMITTED",
-        entityType: "PROVIDER_BUSINESS",
-        entityId: provider.id,
-        reason: "New studio application submitted for operations review.",
-      },
-    });
-
-    await tx.analyticsEvent.create({
-      data: {
-        eventName: "provider_application_submitted",
-        citySlug: provider.primaryCitySlug,
-        providerId: provider.id,
-        metadataJson: {
-          categoriesCount: categories.length,
-          portfolioCount: input.portfolioItems.length,
+      const provider = await tx.providerBusiness.create({
+        data: {
+          slug: uniqueSlug,
+          ownerUserId: user.id,
+          businessName: input.businessName,
+          websiteUrl: input.websiteUrl || null,
+          tagline: input.tagline,
+          overview: input.overview,
+          primaryCitySlug: input.primaryCitySlug.toLowerCase(),
+          primaryLocality: input.primaryLocality,
+          serviceAreasLabel: input.serviceAreasLabel,
+          serviceAreas: input.serviceAreas,
+          propertyTypes: input.propertyTypes,
+          minBudgetLakhs: input.minBudgetLakhs,
+          maxBudgetLakhs: input.maxBudgetLakhs ?? null,
+          establishedYear: input.establishedYear ?? null,
+          gstOrRegistrationRef: input.gstOrRegistrationRef || null,
+          businessPhone: input.businessPhone,
+          businessEmail: input.email,
+          coFounderName: input.coFounderName || null,
+          coFounderPhone: input.coFounderPhone || null,
+          coFounderEmail: input.coFounderEmail || null,
+          verificationStatus: VerificationStatus.PENDING_REVIEW,
+          verificationChecksJson: {
+            entityChecked: false,
+            portfolioAttested: true,
+            previousWorksReviewed: false,
+            contentSafetyChecked: false,
+          },
+          attestationAcceptedAt: new Date(),
+          isAcceptingLeads: true,
+          profileCompletenessScore: completeness.score,
+          categories: {
+            create: categories.map((c) => ({ categoryId: c.id })),
+          },
+          members: {
+            create: [
+              {
+                name: input.fullName,
+                email: input.email,
+                phone: input.businessPhone,
+                role: "OWNER",
+                status: "ACTIVE",
+              },
+              ...(input.coFounderName && input.coFounderEmail
+                ? [
+                    {
+                      name: input.coFounderName,
+                      email: input.coFounderEmail,
+                      phone: input.coFounderPhone || null,
+                      role: "ADMIN",
+                      status: "ACTIVE",
+                    },
+                  ]
+                : []),
+            ],
+          },
+          ...(input.portfolioItems.length > 0
+            ? {
+                portfolioItems: {
+                  create: input.portfolioItems.map((item, i) => ({
+                    categoryId: item.categorySlug ? catSlugToId.get(item.categorySlug) ?? null : null,
+                    title: item.title,
+                    locality: item.locality,
+                    yearLabel: item.yearLabel,
+                    budgetLabel: item.budgetLabel || null,
+                    summary: item.summary || null,
+                    imageUrl: item.imageUrl,
+                    imageAlt: item.imageAlt,
+                    imagesJson: item.images.length > 0 ? item.images : [item.imageUrl],
+                    proposalDocUrl: item.proposalDocUrl || null,
+                    estimationDocUrl: item.estimationDocUrl || null,
+                    agreementDocUrl: item.agreementDocUrl || null,
+                    completionDocUrl: item.completionDocUrl || null,
+                    clientTestimonial: item.clientTestimonial || null,
+                    clientName: item.clientName || null,
+                    isFeatured: i === 0,
+                    moderationStatus: PortfolioModerationStatus.PENDING,
+                    displayOrder: i + 1,
+                  })),
+                },
+              }
+            : {}),
+          subscription: {
+            create: {
+              planCode: SubscriptionPlanCode.PILOT_FREE,
+              status: SubscriptionStatus.PILOT_ACTIVE,
+              priceInr: 0,
+              billingCycleDays: 90,
+              termsAcceptedAt: new Date(),
+              notes: "Initial pilot onboarding entitlement (no payment charged).",
+            },
+          },
         },
-      },
-    });
+      });
 
-    await tx.notificationOutbox.create({
-      data: {
-        channel: "EMAIL",
-        recipientType: "ADMIN",
-        recipientAddress: "ops@gharsetu.in",
-        templateKey: "provider_application_received",
-        payloadJson: { providerSlug: provider.slug, citySlug: provider.primaryCitySlug },
-      },
-    });
+      await Promise.all([
+        tx.consentRecord.create({
+          data: {
+            subjectType: "PROVIDER_APPLICATION",
+            subjectId: provider.id,
+            consentVersion: CONSENT_VERSION,
+            consentText:
+              "I confirm that all business details are accurate and that our firm holds rights to publish all submitted project photographs.",
+            granted: true,
+            ipHash: ipHash || null,
+          },
+        }),
+        tx.auditEvent.create({
+          data: {
+            actorUserId: user.id,
+            actorRole: UserRole.PROVIDER,
+            action: "PROVIDER_APPLICATION_SUBMITTED",
+            entityType: "PROVIDER_BUSINESS",
+            entityId: provider.id,
+            reason: "New studio application submitted for operations review.",
+          },
+        }),
+        tx.analyticsEvent.create({
+          data: {
+            eventName: "provider_application_submitted",
+            citySlug: provider.primaryCitySlug,
+            providerId: provider.id,
+            metadataJson: {
+              categoriesCount: categories.length,
+              portfolioCount: input.portfolioItems.length,
+            },
+          },
+        }),
+        tx.notificationOutbox.create({
+          data: {
+            channel: "EMAIL",
+            recipientType: "ADMIN",
+            recipientAddress: "ops@gharsetu.in",
+            templateKey: "provider_application_received",
+            payloadJson: { providerSlug: provider.slug, citySlug: provider.primaryCitySlug },
+          },
+        }),
+      ]);
 
-    return { user, provider };
-  });
+      return { user, provider };
+    },
+    { maxWait: 10000, timeout: 20000 }
+  );
 
   void processPendingOutboxBatch(5).catch(() => {});
 
@@ -199,6 +236,7 @@ export async function getProviderWorkspaceForUser(userId: string) {
     include: {
       categories: { include: { category: true } },
       portfolioItems: { orderBy: { displayOrder: "asc" } },
+      members: { orderBy: { createdAt: "asc" } },
       subscription: true,
     },
   });
@@ -214,10 +252,12 @@ export async function getProviderWorkspaceForUser(userId: string) {
           id: true,
           referenceCode: true,
           localityText: true,
+          siteAddress: true,
           citySlug: true,
           propertyType: true,
           projectStage: true,
           scopeDescription: true,
+          mediaAttachmentsJson: true,
           startTiming: true,
           budgetRange: true,
           customerName: true,
@@ -229,6 +269,9 @@ export async function getProviderWorkspaceForUser(userId: string) {
         },
       },
       statusHistory: { orderBy: { createdAt: "desc" }, take: 10 },
+      messages: { orderBy: { createdAt: "asc" } },
+      estimates: { orderBy: { version: "desc" } },
+      agreement: true,
     },
   });
 
@@ -250,13 +293,18 @@ export async function getProviderWorkspaceForUser(userId: string) {
     attestationAccepted: Boolean(provider.attestationAcceptedAt),
   });
 
+  const fortyEightHoursAgo = Date.now() - 48 * 60 * 60 * 1000;
   const funnelCounts = {
     total: assignments.length,
-    newCount: assignments.filter((a) => a.status === LeadStatus.NEW).length,
+    newCount: assignments.filter((a) => a.status === LeadStatus.NEW && a.createdAt.getTime() >= fortyEightHoursAgo).length,
+    oldCount: assignments.filter((a) => a.status !== LeadStatus.NEW || a.createdAt.getTime() < fortyEightHoursAgo).length,
+    starredCount: assignments.filter((a) => a.isStarred).length,
+    activeConversationsCount: assignments.filter((a) => Boolean(a.chatStartedAt) && !["WON", "LOST", "CLOSED_UNQUALIFIED"].includes(a.status)).length,
     activeCount: assignments.filter((a) =>
       ["CONTACTED", "CONSULTATION_PLANNED", "PROPOSAL_SENT"].includes(a.status)
     ).length,
     wonCount: assignments.filter((a) => a.status === LeadStatus.WON).length,
+    completedCount: assignments.filter((a) => a.status === LeadStatus.WON || Boolean(a.agreement)).length,
     closedCount: assignments.filter((a) =>
       ["LOST", "CLOSED_UNQUALIFIED"].includes(a.status)
     ).length,

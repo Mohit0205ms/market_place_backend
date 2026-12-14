@@ -206,6 +206,8 @@ export async function getPublicProviderBySlug(slug: string) {
       minBudgetLakhs: true,
       maxBudgetLakhs: true,
       establishedYear: true,
+      websiteUrl: true,
+      coFounderName: true,
       verificationChecksJson: true,
       isAcceptingLeads: true,
       categories: {
@@ -219,9 +221,17 @@ export async function getPublicProviderBySlug(slug: string) {
           title: true,
           locality: true,
           yearLabel: true,
+          budgetLabel: true,
           summary: true,
           imageUrl: true,
           imageAlt: true,
+          imagesJson: true,
+          proposalDocUrl: true,
+          estimationDocUrl: true,
+          agreementDocUrl: true,
+          completionDocUrl: true,
+          clientTestimonial: true,
+          clientName: true,
           isFeatured: true,
           category: { select: { name: true, slug: true } },
         },
@@ -239,6 +249,8 @@ export async function getPublicProviderBySlug(slug: string) {
   const checks = (provider.verificationChecksJson ?? {}) as {
     entityChecked?: boolean;
     portfolioAttested?: boolean;
+    previousWorksReviewed?: boolean;
+    contentSafetyChecked?: boolean;
   };
 
   return {
@@ -248,6 +260,8 @@ export async function getPublicProviderBySlug(slug: string) {
     checks: {
       entityChecked: Boolean(checks.entityChecked),
       portfolioAttested: Boolean(checks.portfolioAttested),
+      previousWorksReviewed: Boolean(checks.previousWorksReviewed),
+      contentSafetyChecked: Boolean(checks.contentSafetyChecked),
     },
   };
 }

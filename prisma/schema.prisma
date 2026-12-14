@@ -175,21 +175,28 @@ model ProviderBusiness {
   minBudgetLakhs           Int
   maxBudgetLakhs           Int?
   establishedYear          Int?
+  websiteUrl               String?
   gstOrRegistrationRef     String?
   businessPhone            String
   businessEmail            String
+  coFounderName            String?
+  coFounderPhone           String?
+  coFounderEmail           String?
   verificationStatus       VerificationStatus @default(PENDING_REVIEW)
   verificationChecksJson   Json               @default("{}")
   moderationNotes          String?
   attestationAcceptedAt    DateTime?
   isAcceptingLeads         Boolean            @default(true)
   profileCompletenessScore Int                @default(0)
+  deletionRequestedAt      DateTime?
+  deletionReason           String?
   createdAt                DateTime           @default(now())
   updatedAt                DateTime           @updatedAt
 
   owner             User                     @relation(fields: [ownerUserId], references: [id], onDelete: Restrict)
   categories        ProviderCategory[]
   portfolioItems    PortfolioItem[]
+  members           ProviderMember[]
   subscription      ProviderSubscription?
   leadAssignments   ProviderLeadAssignment[]
   preferredRequests ProjectRequest[]         @relation("PreferredProvider")
@@ -197,6 +204,23 @@ model ProviderBusiness {
 
   @@index([primaryCitySlug, verificationStatus, isAcceptingLeads])
   @@index([ownerUserId])
+}
+
+model ProviderMember {
+  id         String   @id @default(cuid())
+  providerId String
+  name       String
+  email      String
+  phone      String?
+  role       String   @default("MANAGER")
+  status     String   @default("INVITED")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  provider ProviderBusiness @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, email])
+  @@index([providerId])
 }
 
 model ProviderCategory {
@@ -211,21 +235,29 @@ model ProviderCategory {
 }
 
 model PortfolioItem {
-  id               String                    @id @default(cuid())
-  providerId       String
-  categoryId       String?
-  title            String
-  locality         String
-  yearLabel        String
-  summary          String?
-  imageUrl         String
-  imageAlt         String
-  isFeatured       Boolean                   @default(false)
-  moderationStatus PortfolioModerationStatus @default(PENDING)
-  moderationReason String?
-  displayOrder     Int                       @default(0)
-  createdAt        DateTime                  @default(now())
-  updatedAt        DateTime                  @updatedAt
+  id                String                    @id @default(cuid())
+  providerId        String
+  categoryId        String?
+  title             String
+  locality          String
+  yearLabel         String
+  budgetLabel       String?
+  summary           String?
+  imageUrl          String
+  imageAlt          String
+  imagesJson        Json                      @default("[]")
+  proposalDocUrl    String?
+  estimationDocUrl  String?
+  agreementDocUrl   String?
+  completionDocUrl  String?
+  clientTestimonial String?
+  clientName        String?
+  isFeatured        Boolean                   @default(false)
+  moderationStatus  PortfolioModerationStatus @default(PENDING)
+  moderationReason  String?
+  displayOrder      Int                       @default(0)
+  createdAt         DateTime                  @default(now())
+  updatedAt         DateTime                  @updatedAt
 
   provider ProviderBusiness @relation(fields: [providerId], references: [id], onDelete: Cascade)
   category ServiceCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
@@ -263,9 +295,11 @@ model ProjectRequest {
   categoryId                    String
   citySlug                      String
   localityText                  String
+  siteAddress                   String?
   propertyType                  String?
   projectStage                  String
   scopeDescription              String
+  mediaAttachmentsJson          Json                 @default("[]")
   startTiming                   String
   budgetRange                   String
   customerName                  String
@@ -296,6 +330,14 @@ model ProviderLeadAssignment {
   requestId            String
   providerId           String
   status               LeadStatus  @default(NEW)
+  brandDecision        String      @default("PENDING")
+  isStarred            Boolean     @default(false)
+  chatStartedAt        DateTime?
+  siteVisitType        String?
+  siteVisitScheduledAt DateTime?
+  siteVisitMeetingLink String?
+  siteVisitNotes       String?
+  siteVisitCompletedAt DateTime?
   routingType          RoutingType @default(AUTO)
   routingReason        String?
   assignedByUserId     String?
@@ -311,10 +353,68 @@ model ProviderLeadAssignment {
   provider      ProviderBusiness    @relation(fields: [providerId], references: [id], onDelete: Cascade)
   assignedBy    User?               @relation("AssignedBy", fields: [assignedByUserId], references: [id], onDelete: SetNull)
   statusHistory LeadStatusHistory[]
+  messages      LeadMessage[]
+  estimates     EstimateProposal[]
+  agreement     ProjectAgreement?
 
   @@unique([requestId, providerId])
   @@index([providerId, status, createdAt])
   @@index([requestId])
+}
+
+model LeadMessage {
+  id              String   @id @default(cuid())
+  assignmentId    String
+  senderRole      String
+  senderName      String
+  message         String
+  attachmentsJson Json     @default("[]")
+  createdAt       DateTime @default(now())
+
+  assignment ProviderLeadAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+
+  @@index([assignmentId, createdAt])
+}
+
+model EstimateProposal {
+  id             String    @id @default(cuid())
+  assignmentId   String
+  version        Int       @default(1)
+  title          String
+  amountInr      Int
+  summary        String
+  lineItemsJson  Json      @default("[]")
+  documentUrl    String?
+  status         String    @default("SENT")
+  revisionReason String?
+  brandSignedAt  DateTime?
+  brandSignName  String?
+  clientSignedAt DateTime?
+  clientSignName String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  assignment ProviderLeadAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+
+  @@index([assignmentId, version])
+}
+
+model ProjectAgreement {
+  id             String    @id @default(cuid())
+  assignmentId   String    @unique
+  estimateId     String
+  agreementCode  String    @unique
+  title          String
+  termsText      String
+  amountInr      Int
+  brandSignedAt  DateTime?
+  brandSignName  String?
+  clientSignedAt DateTime?
+  clientSignName String?
+  status         String    @default("ACTIVE_SIGNED")
+  createdAt      DateTime  @default(now())
+
+  assignment ProviderLeadAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
 }
 
 model LeadStatusHistory {

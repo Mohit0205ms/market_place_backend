@@ -17,6 +17,9 @@ supabase/.branches/
 # Tests & coverage
 coverage/
 
+# Local media uploads (fallback when Supabase Storage bucket is absent)
+uploads/
+
 # Logs & OS files
 *.log
 npm-debug.log*

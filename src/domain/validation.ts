@@ -1,10 +1,13 @@
 import { z } from "zod";
 import {
+  BRAND_LEAD_DECISIONS,
   BUDGET_RANGES,
   LEAD_STATUS_ORDER,
+  MEMBER_ROLES,
   PROJECT_STAGES,
   PROPERTY_TYPES,
   REPORT_REASONS,
+  SITE_VISIT_TYPES,
   START_TIMINGS,
 } from "./constants.js";
 
@@ -27,6 +30,12 @@ export const indianPhoneSchema = z
     message: "Enter a valid 10-digit Indian mobile number.",
   });
 
+export const mediaAttachmentSchema = z.object({
+  url: z.string().trim().min(1).max(500),
+  mediaType: z.enum(["IMAGE", "VIDEO", "DOCUMENT"]).default("IMAGE"),
+  name: z.string().trim().min(1).max(160),
+});
+
 export const projectRequestSchema = z
   .object({
     categorySlug: z.string().trim().min(1, "Select a service category."),
@@ -36,6 +45,7 @@ export const projectRequestSchema = z
       .trim()
       .min(2, "Enter your city & locality (e.g. Indiranagar, Bengaluru).")
       .max(120, "Locality must be 120 characters or fewer."),
+    siteAddress: z.string().trim().max(300).optional().or(z.literal("")),
     propertyType: z.string().trim().max(80).optional(),
     projectStage: z
       .string()
@@ -49,6 +59,7 @@ export const projectRequestSchema = z
       .trim()
       .min(15, "Please describe your project scope in at least 15 characters.")
       .max(2000, "Scope description must be under 2,000 characters."),
+    mediaAttachments: z.array(mediaAttachmentSchema).max(10).optional().default([]),
     startTiming: z.string().trim().default(START_TIMINGS[2]),
     budgetRange: z.string().trim().default(BUDGET_RANGES[3]),
     customerName: z
@@ -100,12 +111,34 @@ export const projectRequestSchema = z
     }
   });
 
+export const portfolioItemInputSchema = z.object({
+  title: z.string().trim().min(3).max(120),
+  locality: z.string().trim().min(2).max(100),
+  yearLabel: z.string().trim().min(4).max(20),
+  budgetLabel: z.string().trim().max(60).optional().or(z.literal("")),
+  summary: z.string().trim().max(1000).optional().or(z.literal("")),
+  categorySlug: z.string().trim().optional(),
+  imageUrl: z.string().trim().min(1),
+  imageAlt: z.string().trim().min(3).max(180),
+  images: z.array(z.string().trim().min(1)).max(12).optional().default([]),
+  proposalDocUrl: z.string().trim().max(500).optional().or(z.literal("")),
+  estimationDocUrl: z.string().trim().max(500).optional().or(z.literal("")),
+  agreementDocUrl: z.string().trim().max(500).optional().or(z.literal("")),
+  completionDocUrl: z.string().trim().max(500).optional().or(z.literal("")),
+  clientTestimonial: z.string().trim().max(800).optional().or(z.literal("")),
+  clientName: z.string().trim().max(100).optional().or(z.literal("")),
+});
+
 export const providerApplicationSchema = z.object({
-  fullName: z.string().trim().min(2, "Enter your full name.").max(100),
-  email: z.string().trim().toLowerCase().email("Enter a valid business email."),
+  fullName: z.string().trim().min(2, "Enter founder name.").max(100),
+  email: z.string().trim().toLowerCase().email("Enter a valid founder email."),
   password: z.string().min(8, "Password must be at least 8 characters.").max(128),
-  businessName: z.string().trim().min(2, "Enter your studio or firm name.").max(140),
-  tagline: z.string().trim().min(10, "Enter a brief summary (min 10 chars).").max(200),
+  coFounderName: z.string().trim().max(100).optional().or(z.literal("")),
+  coFounderPhone: z.string().trim().max(20).optional().or(z.literal("")),
+  coFounderEmail: z.string().trim().toLowerCase().email("Enter a valid co-founder email.").optional().or(z.literal("")),
+  businessName: z.string().trim().min(2, "Enter your company or studio name.").max(140),
+  websiteUrl: z.string().trim().url("Enter a valid website URL (https://...)").optional().or(z.literal("")),
+  tagline: z.string().trim().min(10, "Enter a one-line capability summary (min 10 chars).").max(200),
   overview: z.string().trim().min(30, "Describe your studio and execution process (min 30 chars).").max(2500),
   primaryCitySlug: z.string().trim().min(1, "Select your primary city."),
   primaryLocality: z.string().trim().min(2, "Enter your studio locality.").max(100),
@@ -118,20 +151,7 @@ export const providerApplicationSchema = z.object({
   establishedYear: z.coerce.number().int().min(1960).max(2026).optional().nullable(),
   gstOrRegistrationRef: z.string().trim().max(40).optional().or(z.literal("")),
   businessPhone: indianPhoneSchema,
-  portfolioItems: z
-    .array(
-      z.object({
-        title: z.string().trim().min(3).max(120),
-        locality: z.string().trim().min(2).max(100),
-        yearLabel: z.string().trim().min(4).max(20),
-        summary: z.string().trim().max(500).optional(),
-        categorySlug: z.string().trim().optional(),
-        imageUrl: z.string().trim().min(1),
-        imageAlt: z.string().trim().min(4).max(180),
-      })
-    )
-    .min(1, "Add at least 1 completed project example.")
-    .max(8),
+  portfolioItems: z.array(portfolioItemInputSchema).max(12).optional().default([]),
   attestationAccepted: z.literal(true, {
     errorMap: () => ({
       message: "You must attest that business details are accurate and you hold rights to submitted photos.",
@@ -175,6 +195,69 @@ export const moderationDecisionSchema = z.object({
   reason: z.string().trim().min(5, "Provide an internal reason for the audit log.").max(500),
   entityChecked: z.boolean().optional(),
   portfolioAttested: z.boolean().optional(),
+  previousWorksReviewed: z.boolean().optional(),
+  contentSafetyChecked: z.boolean().optional(),
+});
+
+export const providerMemberInviteSchema = z.object({
+  name: z.string().trim().min(2, "Enter member name.").max(100),
+  email: z.string().trim().toLowerCase().email("Enter member email."),
+  phone: z.string().trim().max(20).optional().or(z.literal("")),
+  role: z.enum(MEMBER_ROLES).default("MANAGER"),
+});
+
+export const providerMemberRoleUpdateSchema = z.object({
+  role: z.enum(MEMBER_ROLES),
+});
+
+export const leadDecisionSchema = z.object({
+  decision: z.enum(BRAND_LEAD_DECISIONS),
+  note: z.string().trim().max(500).optional(),
+});
+
+export const leadStarSchema = z.object({
+  isStarred: z.boolean(),
+});
+
+export const leadMessageSchema = z.object({
+  message: z.string().trim().min(1, "Enter a message.").max(2000),
+  attachments: z.array(mediaAttachmentSchema).max(5).optional().default([]),
+});
+
+export const siteVisitSchema = z.object({
+  siteVisitType: z.enum(SITE_VISIT_TYPES),
+  scheduledAt: z.string().trim().min(4, "Select date/time."),
+  meetingLink: z.string().trim().max(400).optional().or(z.literal("")),
+  notes: z.string().trim().max(600).optional().or(z.literal("")),
+});
+
+export const estimateCreateSchema = z.object({
+  title: z.string().trim().min(3, "Enter estimate title.").max(140),
+  amountInr: z.coerce.number().int().min(1000, "Enter valid estimate amount in INR."),
+  summary: z.string().trim().min(10, "Enter scope summary for this estimate.").max(2000),
+  lineItems: z
+    .array(
+      z.object({
+        label: z.string().trim().min(2).max(120),
+        amountInr: z.coerce.number().int().min(0),
+      })
+    )
+    .max(20)
+    .optional()
+    .default([]),
+  documentUrl: z.string().trim().max(500).optional().or(z.literal("")),
+  brandSignName: z.string().trim().min(2, "Enter authorized signatory name for e-sign.").max(100),
+});
+
+export const clientEstimateActionSchema = z.object({
+  action: z.enum(["APPROVE", "REVISION", "REJECT"]),
+  token: z.string().trim().min(8),
+  clientSignName: z.string().trim().max(100).optional(),
+  revisionReason: z.string().trim().max(800).optional(),
+});
+
+export const accountDeletionQuerySchema = z.object({
+  reason: z.string().trim().min(5, "Please let our team know why you want to close or delete this account.").max(800),
 });
 
 export const rerouteSchema = z.object({

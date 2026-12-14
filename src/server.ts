@@ -2,6 +2,7 @@ import Fastify from "fastify";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
+import multipart from "@fastify/multipart";
 import { registerV1Routes } from "./routes/v1.js";
 
 export async function buildApp() {
@@ -20,6 +21,7 @@ export async function buildApp() {
   });
 
   await app.register(cookie);
+  await app.register(multipart, { limits: { fileSize: 15 * 1024 * 1024 } });
   await registerV1Routes(app);
 
   return app;

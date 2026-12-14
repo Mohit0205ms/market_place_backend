@@ -38,6 +38,24 @@ import {
   resolveTrustReport,
   updateProviderSubscription,
 } from "../services/adminService.js";
+import { readLocalUpload, saveUploadedFile } from "../services/uploadService.js";
+import {
+  actOnClientEstimate,
+  addPortfolioWork,
+  createEstimateProposal,
+  declineEstimateRevision,
+  deletePortfolioWork,
+  getClientEnquiryWorkspace,
+  inviteProviderMember,
+  postBrandMessage,
+  postClientMessage,
+  recordBrandLeadDecision,
+  removeProviderMember,
+  requestAccountDeletionQuery,
+  scheduleOrCompleteSiteVisit,
+  toggleLeadStar,
+  updateProviderMemberRole,
+} from "../services/workflowService.js";
 
 function sendError(reply: FastifyReply, err: unknown) {
   if (err instanceof ZodError) {
@@ -379,6 +397,257 @@ export async function registerV1Routes(app: FastifyInstance) {
       return sendError(reply, err);
     }
   });
+
+  // --- v2 Media Uploads ---
+  app.post("/api/v1/uploads", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const file = await req.file();
+      if (!file) {
+        throw new DomainError("No file provided.", 400, "MISSING_FILE");
+      }
+      const buffer = await file.toBuffer();
+      const saved = await saveUploadedFile({
+        buffer,
+        mimetype: file.mimetype,
+        originalName: file.filename,
+      });
+      return reply.status(201).send({ ok: true, data: saved });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.get("/api/v1/uploads/:filename", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const { filename } = req.params as { filename: string };
+      const { buffer, contentType } = await readLocalUpload(filename);
+      return reply.header("Content-Type", contentType).header("Cache-Control", "public, max-age=31536000").send(buffer);
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  // --- v2 Provider Dashboard Workflows ---
+  app.post("/api/v1/provider/portfolio", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const item = await addPortfolioWork({ userId: user.id, rawInput: req.body });
+      return reply.status(201).send({ ok: true, data: item });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.delete("/api/v1/provider/portfolio/:itemId", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { itemId } = req.params as { itemId: string };
+      const res = await deletePortfolioWork({ userId: user.id, itemId });
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/members", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const member = await inviteProviderMember({ userId: user.id, rawInput: req.body });
+      return reply.status(201).send({ ok: true, data: member });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.patch("/api/v1/provider/members/:memberId", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { memberId } = req.params as { memberId: string };
+      const member = await updateProviderMemberRole({ userId: user.id, memberId, rawInput: req.body });
+      return reply.send({ ok: true, data: member });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.delete("/api/v1/provider/members/:memberId", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { memberId } = req.params as { memberId: string };
+      const res = await removeProviderMember({ userId: user.id, memberId });
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/account-deletion", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const res = await requestAccountDeletionQuery({ userId: user.id, rawInput: req.body });
+      return reply.status(201).send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.patch("/api/v1/provider/leads/:assignmentId/star", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { assignmentId } = req.params as { assignmentId: string };
+      const res = await toggleLeadStar({ userId: user.id, assignmentId, rawInput: req.body });
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.patch("/api/v1/provider/leads/:assignmentId/decision", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { assignmentId } = req.params as { assignmentId: string };
+      const res = await recordBrandLeadDecision({ userId: user.id, assignmentId, rawInput: req.body });
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/leads/:assignmentId/messages", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { assignmentId } = req.params as { assignmentId: string };
+      const msg = await postBrandMessage({
+        userId: user.id,
+        senderName: user.fullName,
+        assignmentId,
+        rawInput: req.body,
+      });
+      return reply.status(201).send({ ok: true, data: msg });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/leads/:assignmentId/site-visit", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { assignmentId } = req.params as { assignmentId: string };
+      const res = await scheduleOrCompleteSiteVisit({
+        userId: user.id,
+        assignmentId,
+        action: "SCHEDULE",
+        rawInput: req.body,
+      });
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/leads/:assignmentId/site-visit/complete", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { assignmentId } = req.params as { assignmentId: string };
+      const res = await scheduleOrCompleteSiteVisit({
+        userId: user.id,
+        assignmentId,
+        action: "COMPLETE",
+      });
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/leads/:assignmentId/estimates", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { assignmentId } = req.params as { assignmentId: string };
+      const est = await createEstimateProposal({ userId: user.id, assignmentId, rawInput: req.body });
+      return reply.status(201).send({ ok: true, data: est });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post(
+    "/api/v1/provider/leads/:assignmentId/estimates/:estimateId/decline-revision",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      try {
+        const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+        const { assignmentId, estimateId } = req.params as { assignmentId: string; estimateId: string };
+        const body = (req.body ?? {}) as { reason?: string };
+        const res = await declineEstimateRevision({
+          userId: user.id,
+          assignmentId,
+          estimateId,
+          reason: body.reason,
+        });
+        return reply.send({ ok: true, data: res });
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    }
+  );
+
+  // --- v2 Client Enquiry Portal (Token-Authenticated) ---
+  app.get("/api/v1/enquiry/:referenceCode", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const { referenceCode } = req.params as { referenceCode: string };
+      const q = (req.query ?? {}) as { token?: string };
+      if (!q.token) throw new DomainError("Enquiry token is required.", 401, "INVALID_TOKEN");
+      const data = await getClientEnquiryWorkspace({ referenceCode, token: q.token });
+      return reply.send({ ok: true, data });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post(
+    "/api/v1/enquiry/:referenceCode/threads/:assignmentId/messages",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      try {
+        const { referenceCode, assignmentId } = req.params as {
+          referenceCode: string;
+          assignmentId: string;
+        };
+        const body = (req.body ?? {}) as { token?: string };
+        if (!body.token) throw new DomainError("Enquiry token is required.", 401, "INVALID_TOKEN");
+        const msg = await postClientMessage({
+          referenceCode,
+          token: body.token,
+          assignmentId,
+          rawInput: req.body,
+        });
+        return reply.status(201).send({ ok: true, data: msg });
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    }
+  );
+
+  app.post(
+    "/api/v1/enquiry/:referenceCode/threads/:assignmentId/estimates/:estimateId/respond",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      try {
+        const { referenceCode, assignmentId, estimateId } = req.params as {
+          referenceCode: string;
+          assignmentId: string;
+          estimateId: string;
+        };
+        const res = await actOnClientEstimate({
+          referenceCode,
+          assignmentId,
+          estimateId,
+          rawInput: req.body,
+        });
+        return reply.send({ ok: true, data: res });
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    }
+  );
 
   app.get("/api/v1/admin/overview", async (req: FastifyRequest, reply: FastifyReply) => {
     try {
