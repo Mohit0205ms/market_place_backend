@@ -12,6 +12,7 @@ import {
   requireRole,
   revokeSession,
 } from "../auth/session.js";
+import { SUPPORTED_COUNTRIES } from "../domain/regions.js";
 import { loginSchema } from "../domain/validation.js";
 import { checkRateLimit } from "../security/rateLimit.js";
 import { DomainError } from "../http/errors.js";
@@ -21,6 +22,12 @@ import {
   getPublicProviderBySlug,
   searchProviders,
 } from "../services/catalogService.js";
+import {
+  acceptMemberInvite,
+  claimEnquiryForCustomer,
+  getCustomerWorkspace,
+  registerCustomerAccount,
+} from "../services/authService.js";
 import { confirmCustomerConnection, submitProjectRequest } from "../services/requestService.js";
 import { registerCityInterest, submitTrustReport } from "../services/reportService.js";
 import {
@@ -37,11 +44,16 @@ import {
   rerouteProjectRequest,
   resolveTrustReport,
   updateProviderSubscription,
+  upsertAdminCategory,
+  upsertAdminCity,
 } from "../services/adminService.js";
 import { readLocalUpload, saveUploadedFile } from "../services/uploadService.js";
 import {
+  actOnClientAgreement,
   actOnClientEstimate,
   addPortfolioWork,
+  assignLeadToMember,
+  createAgreementVersion,
   createEstimateProposal,
   declineEstimateRevision,
   deletePortfolioWork,
@@ -56,6 +68,26 @@ import {
   toggleLeadStar,
   updateProviderMemberRole,
 } from "../services/workflowService.js";
+import {
+  confirmProjectHandoverByClient,
+  createChangeOrder,
+  createProjectMilestone,
+  createProjectTask,
+  getSignatureIntegrationStatus,
+  getUserNotifications,
+  initiateProjectHandover,
+  markAllNotificationsRead,
+  markNotificationRead,
+  postProjectUpdate,
+  replyToProjectReview,
+  respondToChangeOrder,
+  reviewProjectMilestoneByClient,
+  submitVerifiedProjectReview,
+  toggleSnagUpdateStatus,
+  updateProjectMilestoneStatus,
+  updateProjectStatus,
+  updateProjectTask,
+} from "../services/projectService.js";
 
 function sendError(reply: FastifyReply, err: unknown) {
   if (err instanceof ZodError) {
@@ -125,7 +157,15 @@ export async function registerV1Routes(app: FastifyInstance) {
   app.get("/api/v1/catalog", async (_req, reply) => {
     try {
       const [categories, cities] = await Promise.all([getActiveCategories(), getCities()]);
-      return reply.send({ ok: true, data: { categories, cities } });
+      return reply.send({
+        ok: true,
+        data: {
+          categories,
+          cities,
+          countries: SUPPORTED_COUNTRIES,
+          signatureProviders: getSignatureIntegrationStatus(),
+        },
+      });
     } catch (err) {
       return sendError(reply, err);
     }
@@ -179,8 +219,10 @@ export async function registerV1Routes(app: FastifyInstance) {
       const ua = req.headers["user-agent"] ?? "";
       const deviceClass = /mobile|android|iphone/i.test(ua) ? "mobile" : "desktop";
 
+      const currentUser = await getCurrentUser(req);
       const result = await submitProjectRequest({
         rawInput: req.body,
+        customerUserId: currentUser?.id ?? null,
         idempotencyKey,
         ipHash,
         deviceClass,
@@ -316,6 +358,84 @@ export async function registerV1Routes(app: FastifyInstance) {
     try {
       const user = await getCurrentUser(req);
       return reply.send({ ok: true, data: { user } });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/auth/register", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await registerCustomerAccount(req.body);
+      await createSessionForUser(req, reply, user.id);
+      return reply.status(201).send({ ok: true, data: { user } });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/auth/accept-invite", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const res = await acceptMemberInvite(req.body);
+      await createSessionForUser(req, reply, res.user.id);
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.get("/api/v1/customer/workspace", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.CUSTOMER, UserRole.PROVIDER, UserRole.ADMIN]);
+      const data = await getCustomerWorkspace(user.id);
+      return reply.send({ ok: true, data });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/customer/claim", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.CUSTOMER, UserRole.PROVIDER, UserRole.ADMIN]);
+      const body = z
+        .object({ referenceCode: z.string().trim().min(4), token: z.string().trim().min(8) })
+        .parse(req.body);
+      const res = await claimEnquiryForCustomer({
+        userId: user.id,
+        referenceCode: body.referenceCode,
+        token: body.token,
+      });
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.get("/api/v1/notifications", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.CUSTOMER, UserRole.PROVIDER, UserRole.ADMIN]);
+      const items = await getUserNotifications(user.id);
+      return reply.send({ ok: true, data: { notifications: items } });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.patch("/api/v1/notifications/:notificationId/read", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.CUSTOMER, UserRole.PROVIDER, UserRole.ADMIN]);
+      const { notificationId } = req.params as { notificationId: string };
+      const res = await markNotificationRead(user.id, notificationId);
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/notifications/read-all", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.CUSTOMER, UserRole.PROVIDER, UserRole.ADMIN]);
+      const res = await markAllNotificationsRead(user.id);
+      return reply.send({ ok: true, data: res });
     } catch (err) {
       return sendError(reply, err);
     }
@@ -591,13 +711,174 @@ export async function registerV1Routes(app: FastifyInstance) {
     }
   );
 
-  // --- v2 Client Enquiry Portal (Token-Authenticated) ---
+  app.patch("/api/v1/provider/leads/:assignmentId/assign", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { assignmentId } = req.params as { assignmentId: string };
+      const res = await assignLeadToMember({ userId: user.id, assignmentId, rawInput: req.body });
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/leads/:assignmentId/agreements", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { assignmentId } = req.params as { assignmentId: string };
+      const agr = await createAgreementVersion({ userId: user.id, assignmentId, rawInput: req.body });
+      return reply.status(201).send({ ok: true, data: agr });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  // --- Project Execution & Handover Routes (Provider Org Scoped) ---
+  app.patch("/api/v1/provider/projects/:projectId/status", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { projectId } = req.params as { projectId: string };
+      const res = await updateProjectStatus({ userId: user.id, projectId, rawInput: req.body });
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/projects/:projectId/milestones", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { projectId } = req.params as { projectId: string };
+      const res = await createProjectMilestone({ userId: user.id, projectId, rawInput: req.body });
+      return reply.status(201).send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.patch(
+    "/api/v1/provider/projects/:projectId/milestones/:milestoneId",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      try {
+        const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+        const { projectId, milestoneId } = req.params as { projectId: string; milestoneId: string };
+        const res = await updateProjectMilestoneStatus({
+          userId: user.id,
+          projectId,
+          milestoneId,
+          rawInput: req.body,
+        });
+        return reply.send({ ok: true, data: res });
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    }
+  );
+
+  app.post("/api/v1/provider/projects/:projectId/tasks", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { projectId } = req.params as { projectId: string };
+      const res = await createProjectTask({ userId: user.id, projectId, rawInput: req.body });
+      return reply.status(201).send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.patch(
+    "/api/v1/provider/projects/:projectId/tasks/:taskId",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      try {
+        const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+        const { projectId, taskId } = req.params as { projectId: string; taskId: string };
+        const res = await updateProjectTask({ userId: user.id, projectId, taskId, rawInput: req.body });
+        return reply.send({ ok: true, data: res });
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    }
+  );
+
+  app.post("/api/v1/provider/projects/:projectId/updates", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { projectId } = req.params as { projectId: string };
+      const res = await postProjectUpdate({
+        userId: user.id,
+        authorName: user.fullName,
+        projectId,
+        rawInput: req.body,
+      });
+      return reply.status(201).send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.patch(
+    "/api/v1/provider/projects/:projectId/updates/:updateId/snag",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      try {
+        const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+        const { projectId, updateId } = req.params as { projectId: string; updateId: string };
+        const res = await toggleSnagUpdateStatus({
+          userId: user.id,
+          projectId,
+          updateId,
+          rawInput: req.body,
+        });
+        return reply.send({ ok: true, data: res });
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    }
+  );
+
+  app.post("/api/v1/provider/projects/:projectId/change-orders", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { projectId } = req.params as { projectId: string };
+      const res = await createChangeOrder({ userId: user.id, projectId, rawInput: req.body });
+      return reply.status(201).send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/projects/:projectId/handover", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { projectId } = req.params as { projectId: string };
+      const res = await initiateProjectHandover({ userId: user.id, projectId, rawInput: req.body });
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/reviews/:reviewId/reply", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { reviewId } = req.params as { reviewId: string };
+      const res = await replyToProjectReview({ userId: user.id, reviewId, rawInput: req.body });
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  // --- Client Enquiry & Execution Portal (Token OR Customer Session Authenticated) ---
   app.get("/api/v1/enquiry/:referenceCode", async (req: FastifyRequest, reply: FastifyReply) => {
     try {
       const { referenceCode } = req.params as { referenceCode: string };
       const q = (req.query ?? {}) as { token?: string };
-      if (!q.token) throw new DomainError("Enquiry token is required.", 401, "INVALID_TOKEN");
-      const data = await getClientEnquiryWorkspace({ referenceCode, token: q.token });
+      const user = await getCurrentUser(req);
+      const data = await getClientEnquiryWorkspace({
+        referenceCode,
+        token: q.token,
+        customerUserId: user?.id ?? null,
+      });
       return reply.send({ ok: true, data });
     } catch (err) {
       return sendError(reply, err);
@@ -613,10 +894,11 @@ export async function registerV1Routes(app: FastifyInstance) {
           assignmentId: string;
         };
         const body = (req.body ?? {}) as { token?: string };
-        if (!body.token) throw new DomainError("Enquiry token is required.", 401, "INVALID_TOKEN");
+        const user = await getCurrentUser(req);
         const msg = await postClientMessage({
           referenceCode,
           token: body.token,
+          customerUserId: user?.id ?? null,
           assignmentId,
           rawInput: req.body,
         });
@@ -636,13 +918,131 @@ export async function registerV1Routes(app: FastifyInstance) {
           assignmentId: string;
           estimateId: string;
         };
+        const user = await getCurrentUser(req);
         const res = await actOnClientEstimate({
           referenceCode,
           assignmentId,
           estimateId,
+          customerUserId: user?.id ?? null,
           rawInput: req.body,
         });
         return reply.send({ ok: true, data: res });
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    }
+  );
+
+  app.post(
+    "/api/v1/enquiry/:referenceCode/threads/:assignmentId/agreements/:agreementId/respond",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      try {
+        const { referenceCode, assignmentId, agreementId } = req.params as {
+          referenceCode: string;
+          assignmentId: string;
+          agreementId: string;
+        };
+        const user = await getCurrentUser(req);
+        const res = await actOnClientAgreement({
+          referenceCode,
+          assignmentId,
+          agreementId,
+          customerUserId: user?.id ?? null,
+          rawInput: req.body,
+        });
+        return reply.send({ ok: true, data: res });
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    }
+  );
+
+  app.post(
+    "/api/v1/enquiry/:referenceCode/projects/:projectId/change-orders/:changeOrderId/respond",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      try {
+        const { referenceCode, projectId, changeOrderId } = req.params as {
+          referenceCode: string;
+          projectId: string;
+          changeOrderId: string;
+        };
+        const user = await getCurrentUser(req);
+        const res = await respondToChangeOrder({
+          referenceCode,
+          projectId,
+          changeOrderId,
+          customerUserId: user?.id ?? null,
+          rawInput: req.body,
+        });
+        return reply.send({ ok: true, data: res });
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    }
+  );
+
+  app.post(
+    "/api/v1/enquiry/:referenceCode/projects/:projectId/milestones/:milestoneId/review",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      try {
+        const { referenceCode, projectId, milestoneId } = req.params as {
+          referenceCode: string;
+          projectId: string;
+          milestoneId: string;
+        };
+        const user = await getCurrentUser(req);
+        const res = await reviewProjectMilestoneByClient({
+          referenceCode,
+          projectId,
+          milestoneId,
+          customerUserId: user?.id ?? null,
+          rawInput: req.body,
+        });
+        return reply.send({ ok: true, data: res });
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    }
+  );
+
+  app.post(
+    "/api/v1/enquiry/:referenceCode/projects/:projectId/handover/confirm",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      try {
+        const { referenceCode, projectId } = req.params as {
+          referenceCode: string;
+          projectId: string;
+        };
+        const user = await getCurrentUser(req);
+        const res = await confirmProjectHandoverByClient({
+          referenceCode,
+          projectId,
+          customerUserId: user?.id ?? null,
+          rawInput: req.body,
+        });
+        return reply.send({ ok: true, data: res });
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    }
+  );
+
+  app.post(
+    "/api/v1/enquiry/:referenceCode/projects/:projectId/review",
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      try {
+        const { referenceCode, projectId } = req.params as {
+          referenceCode: string;
+          projectId: string;
+        };
+        const user = await getCurrentUser(req);
+        const res = await submitVerifiedProjectReview({
+          referenceCode,
+          projectId,
+          customerUserId: user?.id ?? null,
+          rawInput: req.body,
+        });
+        return reply.status(201).send({ ok: true, data: res });
       } catch (err) {
         return sendError(reply, err);
       }
@@ -710,6 +1110,26 @@ export async function registerV1Routes(app: FastifyInstance) {
         rawInput: req.body,
       });
       return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/admin/categories", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const admin = await requireRole(req, [UserRole.ADMIN]);
+      const res = await upsertAdminCategory({ adminUserId: admin.id, rawInput: req.body });
+      return reply.status(201).send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/admin/cities", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const admin = await requireRole(req, [UserRole.ADMIN]);
+      const res = await upsertAdminCity({ adminUserId: admin.id, rawInput: req.body });
+      return reply.status(201).send({ ok: true, data: res });
     } catch (err) {
       return sendError(reply, err);
     }

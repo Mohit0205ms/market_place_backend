@@ -3,8 +3,11 @@ import { LeadStatus, PortfolioModerationStatus, UserRole, VerificationStatus } f
 import { prisma } from "../db/prisma.js";
 import {
   accountDeletionQuerySchema,
+  agreementCreateSchema,
+  clientAgreementActionSchema,
   clientEstimateActionSchema,
   estimateCreateSchema,
+  leadAssignMemberSchema,
   leadDecisionSchema,
   leadMessageSchema,
   leadStarSchema,
@@ -14,36 +17,48 @@ import {
   siteVisitSchema,
 } from "../domain/validation.js";
 import { computeProfileCompleteness, generateReferenceCode } from "../domain/marketplace.js";
+import { buildAgreementTemplateText, computeTaxBreakdown, formatMoney, getCountryConfig } from "../domain/regions.js";
 import { DomainError } from "../http/errors.js";
+import { resolveProviderOrgAccess, type PermissionKey } from "./providerService.js";
+import { activateProjectFromAgreementTx, authorizeClientEnquiry } from "./projectService.js";
 
-async function assertProviderOwnership(userId: string) {
-  const provider = await prisma.providerBusiness.findFirst({
-    where: { ownerUserId: userId },
-    include: {
-      categories: true,
-      portfolioItems: { where: { moderationStatus: PortfolioModerationStatus.APPROVED } },
-    },
-  });
-  if (!provider) {
-    throw new DomainError("Provider business not found.", 404, "NOT_FOUND");
-  }
-  return provider;
-}
-
-async function assertAssignmentOwnership(userId: string, assignmentId: string) {
+async function assertAssignmentOrgAccess(
+  userId: string,
+  assignmentId: string,
+  permission: PermissionKey
+) {
+  const { provider, actorRole } = await resolveProviderOrgAccess(userId, permission);
   const assignment = await prisma.providerLeadAssignment.findUnique({
     where: { id: assignmentId },
     include: {
       provider: {
-        select: { id: true, ownerUserId: true, businessName: true, primaryCitySlug: true },
+        select: {
+          id: true,
+          ownerUserId: true,
+          businessName: true,
+          primaryCitySlug: true,
+          countryCode: true,
+          currencyCode: true,
+        },
       },
-      request: { select: { id: true, referenceCode: true, customerName: true, localityText: true } },
+      request: {
+        select: {
+          id: true,
+          referenceCode: true,
+          customerUserId: true,
+          customerName: true,
+          localityText: true,
+          siteAddress: true,
+          countryCode: true,
+          currencyCode: true,
+        },
+      },
     },
   });
-  if (!assignment || assignment.provider.ownerUserId !== userId) {
+  if (!assignment || assignment.provider.id !== provider.id) {
     throw new DomainError("Lead assignment not found.", 404, "NOT_FOUND");
   }
-  return assignment;
+  return { assignment, provider, actorRole };
 }
 
 export async function toggleLeadStar(params: {
@@ -52,12 +67,48 @@ export async function toggleLeadStar(params: {
   rawInput: unknown;
 }) {
   const input = leadStarSchema.parse(params.rawInput);
-  await assertAssignmentOwnership(params.userId, params.assignmentId);
+  await assertAssignmentOrgAccess(params.userId, params.assignmentId, "manageLeads");
 
   return prisma.providerLeadAssignment.update({
     where: { id: params.assignmentId },
     data: { isStarred: input.isStarred },
     select: { id: true, isStarred: true },
+  });
+}
+
+export async function assignLeadToMember(params: {
+  userId: string;
+  assignmentId: string;
+  rawInput: unknown;
+}) {
+  const input = leadAssignMemberSchema.parse(params.rawInput);
+  const { provider } = await assertAssignmentOrgAccess(params.userId, params.assignmentId, "manageLeads");
+
+  if (input.memberId) {
+    const member = await prisma.providerMember.findFirst({
+      where: { id: input.memberId, providerId: provider.id },
+      select: { id: true, userId: true, name: true },
+    });
+    if (!member) {
+      throw new DomainError("Selected member is not in your organization.", 400, "INVALID_MEMBER");
+    }
+    if (member.userId) {
+      await prisma.appNotification.create({
+        data: {
+          userId: member.userId,
+          title: "Lead assigned to you",
+          body: `You were assigned a project enquiry in ${provider.businessName}.`,
+          linkPath: "/provider/dashboard",
+          category: "LEAD",
+        },
+      });
+    }
+  }
+
+  return prisma.providerLeadAssignment.update({
+    where: { id: params.assignmentId },
+    data: { assignedMemberId: input.memberId || null },
+    select: { id: true, assignedMemberId: true },
   });
 }
 
@@ -67,7 +118,7 @@ export async function recordBrandLeadDecision(params: {
   rawInput: unknown;
 }) {
   const input = leadDecisionSchema.parse(params.rawInput);
-  const assignment = await assertAssignmentOwnership(params.userId, params.assignmentId);
+  const { assignment } = await assertAssignmentOrgAccess(params.userId, params.assignmentId, "manageLeads");
 
   const nextLeadStatus: LeadStatus =
     input.decision === "ACCEPTED"
@@ -114,6 +165,19 @@ export async function recordBrandLeadDecision(params: {
         });
       }
 
+      if (assignment.request.customerUserId) {
+        await tx.appNotification.create({
+          data: {
+            userId: assignment.request.customerUserId,
+            referenceCode: assignment.request.referenceCode,
+            title: `${assignment.provider.businessName} updated enquiry status`,
+            body: `Status changed to ${input.decision}.`,
+            linkPath: "/customer",
+            category: "LEAD",
+          },
+        });
+      }
+
       return updated;
     },
     { maxWait: 10000, timeout: 20000 }
@@ -127,7 +191,7 @@ export async function postBrandMessage(params: {
   rawInput: unknown;
 }) {
   const input = leadMessageSchema.parse(params.rawInput);
-  const assignment = await assertAssignmentOwnership(params.userId, params.assignmentId);
+  const { assignment } = await assertAssignmentOrgAccess(params.userId, params.assignmentId, "manageLeads");
 
   return prisma.$transaction(
     async (tx) => {
@@ -143,7 +207,7 @@ export async function postBrandMessage(params: {
         });
       }
 
-      return tx.leadMessage.create({
+      const msg = await tx.leadMessage.create({
         data: {
           assignmentId: assignment.id,
           senderRole: "BRAND",
@@ -152,6 +216,21 @@ export async function postBrandMessage(params: {
           attachmentsJson: input.attachments,
         },
       });
+
+      if (assignment.request.customerUserId) {
+        await tx.appNotification.create({
+          data: {
+            userId: assignment.request.customerUserId,
+            referenceCode: assignment.request.referenceCode,
+            title: `New message from ${assignment.provider.businessName}`,
+            body: input.message.slice(0, 120),
+            linkPath: "/customer",
+            category: "MESSAGE",
+          },
+        });
+      }
+
+      return msg;
     },
     { maxWait: 10000, timeout: 20000 }
   );
@@ -163,7 +242,7 @@ export async function scheduleOrCompleteSiteVisit(params: {
   action: "SCHEDULE" | "COMPLETE";
   rawInput?: unknown;
 }) {
-  const assignment = await assertAssignmentOwnership(params.userId, params.assignmentId);
+  const { assignment } = await assertAssignmentOrgAccess(params.userId, params.assignmentId, "manageLeads");
 
   if (params.action === "COMPLETE") {
     return prisma.$transaction(
@@ -212,14 +291,28 @@ export async function scheduleOrCompleteSiteVisit(params: {
           ? `Online video walkthrough${input.meetingLink ? ` (${input.meetingLink})` : ""}`
           : `Manual on-site visit at ${assignment.request.localityText}`;
 
+      const cfg = getCountryConfig(assignment.request.countryCode);
       await tx.leadMessage.create({
         data: {
           assignmentId: assignment.id,
           senderRole: "SYSTEM",
           senderName: "Gharsetu",
-          message: `Site visit scheduled: ${modeLabel} on ${scheduledDate.toLocaleString("en-IN")}.`,
+          message: `Site visit scheduled: ${modeLabel} on ${scheduledDate.toLocaleString(cfg.locale)}.`,
         },
       });
+
+      if (assignment.request.customerUserId) {
+        await tx.appNotification.create({
+          data: {
+            userId: assignment.request.customerUserId,
+            referenceCode: assignment.request.referenceCode,
+            title: `Site visit scheduled with ${assignment.provider.businessName}`,
+            body: `${modeLabel} on ${scheduledDate.toLocaleString(cfg.locale)}.`,
+            linkPath: "/customer",
+            category: "VISIT",
+          },
+        });
+      }
 
       return res;
     },
@@ -233,7 +326,7 @@ export async function createEstimateProposal(params: {
   rawInput: unknown;
 }) {
   const input = estimateCreateSchema.parse(params.rawInput);
-  const assignment = await assertAssignmentOwnership(params.userId, params.assignmentId);
+  const { assignment } = await assertAssignmentOrgAccess(params.userId, params.assignmentId, "sendEstimates");
 
   const latest = await prisma.estimateProposal.findFirst({
     where: { assignmentId: assignment.id },
@@ -242,6 +335,11 @@ export async function createEstimateProposal(params: {
   });
   const nextVersion = (latest?.version ?? 0) + 1;
 
+  const cfg = getCountryConfig(assignment.request.countryCode || assignment.provider.countryCode);
+  const currencyCode = (input.currencyCode || assignment.request.currencyCode || cfg.currencyCode).toUpperCase();
+  const taxLabel = input.taxLabel?.trim() || cfg.taxLabel;
+  const breakdown = computeTaxBreakdown(input.amountInr, input.taxRatePercent ?? 0);
+
   return prisma.$transaction(
     async (tx) => {
       const estimate = await tx.estimateProposal.create({
@@ -249,7 +347,12 @@ export async function createEstimateProposal(params: {
           assignmentId: assignment.id,
           version: nextVersion,
           title: input.title,
-          amountInr: input.amountInr,
+          currencyCode,
+          subtotalAmount: breakdown.subtotalAmount,
+          taxRatePercent: breakdown.taxRatePercent,
+          taxAmount: breakdown.taxAmount,
+          taxLabel,
+          amountInr: breakdown.totalAmount,
           summary: input.summary,
           lineItemsJson: input.lineItems,
           documentUrl: input.documentUrl || null,
@@ -272,9 +375,22 @@ export async function createEstimateProposal(params: {
           assignmentId: assignment.id,
           senderRole: "SYSTEM",
           senderName: "Gharsetu",
-          message: `Estimation Proposal v${nextVersion} ("${input.title}" · ₹${input.amountInr.toLocaleString("en-IN")}) shared and e-signed by ${input.brandSignName}.`,
+          message: `Estimation Proposal v${nextVersion} ("${input.title}" · ${formatMoney(breakdown.totalAmount, currencyCode)}) shared and e-signed by ${input.brandSignName}.`,
         },
       });
+
+      if (assignment.request.customerUserId) {
+        await tx.appNotification.create({
+          data: {
+            userId: assignment.request.customerUserId,
+            referenceCode: assignment.request.referenceCode,
+            title: `Estimate v${nextVersion} from ${assignment.provider.businessName}`,
+            body: `"${input.title}" for ${formatMoney(breakdown.totalAmount, currencyCode)} is ready for review.`,
+            linkPath: "/customer",
+            category: "ESTIMATE",
+          },
+        });
+      }
 
       return estimate;
     },
@@ -288,7 +404,7 @@ export async function declineEstimateRevision(params: {
   estimateId: string;
   reason?: string;
 }) {
-  const assignment = await assertAssignmentOwnership(params.userId, params.assignmentId);
+  const { assignment } = await assertAssignmentOrgAccess(params.userId, params.assignmentId, "sendEstimates");
   const est = await prisma.estimateProposal.findFirst({
     where: { id: params.estimateId, assignmentId: assignment.id },
   });
@@ -321,8 +437,243 @@ export async function declineEstimateRevision(params: {
   );
 }
 
+/**
+ * Brand creates a versioned agreement (DRAFT or SENT_FOR_REVIEW) for customer review & e-signing.
+ * Draft/review agreements DO NOT activate a Project until Client signs -> ACTIVE_SIGNED.
+ */
+export async function createAgreementVersion(params: {
+  userId: string;
+  assignmentId: string;
+  rawInput: unknown;
+}) {
+  const input = agreementCreateSchema.parse(params.rawInput);
+  const { assignment } = await assertAssignmentOrgAccess(
+    params.userId,
+    params.assignmentId,
+    "manageAgreements"
+  );
+
+  const estimates = await prisma.estimateProposal.findMany({
+    where: { assignmentId: assignment.id },
+    orderBy: { version: "desc" },
+  });
+
+  const targetEstimate = input.estimateId
+    ? estimates.find((e) => e.id === input.estimateId)
+    : estimates[0];
+
+  if (!targetEstimate) {
+    throw new DomainError(
+      "Create an estimation proposal first before preparing a project agreement.",
+      400,
+      "ESTIMATE_REQUIRED"
+    );
+  }
+
+  const latestAgr = await prisma.projectAgreement.findFirst({
+    where: { assignmentId: assignment.id },
+    orderBy: { version: "desc" },
+    select: { version: true },
+  });
+  const nextVersion = (latestAgr?.version ?? 0) + 1;
+  const agreementCode = `AGR-${new Date().getFullYear()}-${crypto.randomInt(1000, 9999)}`;
+
+  const cfg = getCountryConfig(assignment.request.countryCode || assignment.provider.countryCode);
+  const currencyCode = targetEstimate.currencyCode || cfg.currencyCode;
+  const subtotal = targetEstimate.subtotalAmount || targetEstimate.amountInr;
+  const rate = input.taxRatePercent !== undefined ? input.taxRatePercent : targetEstimate.taxRatePercent;
+  const breakdown = computeTaxBreakdown(subtotal, rate);
+
+  const finalTerms =
+    input.termsText?.trim() ||
+    buildAgreementTemplateText({
+      countryCode: cfg.code,
+      currencyCode,
+      customerName: assignment.request.customerName,
+      providerName: assignment.provider.businessName,
+      title: input.title,
+      siteLocation: assignment.request.siteAddress || assignment.request.localityText,
+      version: nextVersion,
+      subtotalAmount: breakdown.subtotalAmount,
+      taxLabel: targetEstimate.taxLabel || cfg.taxLabel,
+      taxRatePercent: breakdown.taxRatePercent,
+      taxAmount: breakdown.taxAmount,
+      totalAmount: breakdown.totalAmount,
+      scopeSummary: targetEstimate.summary,
+      customTerms: input.customTerms,
+    });
+
+  return prisma.$transaction(
+    async (tx) => {
+      const agr = await tx.projectAgreement.create({
+        data: {
+          assignmentId: assignment.id,
+          estimateId: targetEstimate.id,
+          version: nextVersion,
+          agreementCode,
+          title: input.title,
+          termsText: finalTerms,
+          currencyCode,
+          subtotalAmount: breakdown.subtotalAmount,
+          taxRatePercent: breakdown.taxRatePercent,
+          taxAmount: breakdown.taxAmount,
+          amountInr: breakdown.totalAmount,
+          signatureProvider: input.signatureProvider,
+          brandSignedAt: input.sendForReview ? new Date() : null,
+          brandSignName: input.brandSignName,
+          status: input.sendForReview ? "SENT_FOR_REVIEW" : "DRAFT",
+        },
+      });
+
+      if (input.sendForReview) {
+        await tx.leadMessage.create({
+          data: {
+            assignmentId: assignment.id,
+            senderRole: "SYSTEM",
+            senderName: "Gharsetu",
+            message: `Agreement ${agreementCode} (v${nextVersion}) sent for client review & signature.`,
+          },
+        });
+
+        if (assignment.request.customerUserId) {
+          await tx.appNotification.create({
+            data: {
+              userId: assignment.request.customerUserId,
+              referenceCode: assignment.request.referenceCode,
+              title: `Agreement v${nextVersion} ready for review (${agreementCode})`,
+              body: `${assignment.provider.businessName} sent "${input.title}" for your review & e-signature.`,
+              linkPath: "/customer",
+              category: "AGREEMENT",
+            },
+          });
+        }
+      }
+
+      return agr;
+    },
+    { maxWait: 10000, timeout: 20000 }
+  );
+}
+
+export async function actOnClientAgreement(params: {
+  referenceCode: string;
+  assignmentId: string;
+  agreementId: string;
+  customerUserId?: string | null;
+  rawInput: unknown;
+}) {
+  const input = clientAgreementActionSchema.parse(params.rawInput);
+  const req = await authorizeClientEnquiry({
+    referenceCode: params.referenceCode,
+    token: input.token,
+    customerUserId: params.customerUserId,
+  });
+
+  const assignment = req.assignments.find((a) => a.id === params.assignmentId);
+  if (!assignment) {
+    throw new DomainError("Studio thread not found.", 404, "NOT_FOUND");
+  }
+  const agreement = assignment.agreements.find((g) => g.id === params.agreementId);
+  if (!agreement) {
+    throw new DomainError("Agreement version not found.", 404, "NOT_FOUND");
+  }
+
+  if (input.action === "REQUEST_CHANGES") {
+    const feedback = input.feedback?.trim() || "Client requested revisions to agreement terms.";
+    return prisma.$transaction(
+      async (tx) => {
+        const updated = await tx.projectAgreement.update({
+          where: { id: agreement.id },
+          data: { status: "CHANGES_REQUESTED", clientFeedback: feedback },
+        });
+        await tx.leadMessage.create({
+          data: {
+            assignmentId: assignment.id,
+            senderRole: "SYSTEM",
+            senderName: "Gharsetu",
+            message: `${req.customerName} requested edits on Agreement ${agreement.agreementCode} (v${agreement.version}): ${feedback}`,
+          },
+        });
+        await tx.appNotification.create({
+          data: {
+            userId: assignment.provider.ownerUserId,
+            referenceCode: req.referenceCode,
+            title: `Agreement v${agreement.version} revision requested`,
+            body: feedback,
+            linkPath: "/provider/dashboard",
+            category: "AGREEMENT",
+          },
+        });
+        return { agreement: updated, project: null };
+      },
+      { maxWait: 10000, timeout: 20000 }
+    );
+  }
+
+  const signName = input.clientSignName?.trim() || req.customerName;
+  return prisma.$transaction(
+    async (tx) => {
+      const now = new Date();
+      await tx.projectAgreement.updateMany({
+        where: { assignmentId: assignment.id, status: "ACTIVE_SIGNED" },
+        data: { status: "SUPERSEDED" },
+      });
+
+      const signed = await tx.projectAgreement.update({
+        where: { id: agreement.id },
+        data: {
+          status: "ACTIVE_SIGNED",
+          brandSignedAt: agreement.brandSignedAt ?? now,
+          brandSignName: agreement.brandSignName ?? assignment.provider.businessName,
+          clientSignedAt: now,
+          clientSignName: signName,
+        },
+      });
+
+      await tx.providerLeadAssignment.update({
+        where: { id: assignment.id },
+        data: { status: LeadStatus.WON, brandDecision: "ACCEPTED" },
+      });
+
+      const project = await activateProjectFromAgreementTx(tx, {
+        assignmentId: assignment.id,
+        providerId: assignment.provider.id,
+        customerUserId: req.customerUserId,
+        countryCode: req.countryCode,
+        currencyCode: agreement.currencyCode,
+        agreementId: signed.id,
+        title: signed.title,
+        contractValue: signed.amountInr,
+      });
+
+      await tx.leadMessage.create({
+        data: {
+          assignmentId: assignment.id,
+          senderRole: "SYSTEM",
+          senderName: "Gharsetu",
+          message: `${signName} e-signed Agreement ${signed.agreementCode} (v${signed.version}). Project ${project.projectCode} is now ACTIVE.`,
+        },
+      });
+
+      await tx.appNotification.create({
+        data: {
+          userId: assignment.provider.ownerUserId,
+          referenceCode: req.referenceCode,
+          title: `Agreement signed & Project ${project.projectCode} active`,
+          body: `${req.customerName} e-signed Agreement ${signed.agreementCode}.`,
+          linkPath: "/provider/dashboard",
+          category: "PROJECT",
+        },
+      });
+
+      return { agreement: signed, project };
+    },
+    { maxWait: 10000, timeout: 20000 }
+  );
+}
+
 export async function addPortfolioWork(params: { userId: string; rawInput: unknown }) {
-  const provider = await assertProviderOwnership(params.userId);
+  const { provider } = await resolveProviderOrgAccess(params.userId, "managePortfolio");
   const input = portfolioItemInputSchema.parse(params.rawInput);
 
   let categoryId: string | null = null;
@@ -386,7 +737,7 @@ export async function addPortfolioWork(params: { userId: string; rawInput: unkno
 }
 
 export async function deletePortfolioWork(params: { userId: string; itemId: string }) {
-  const provider = await assertProviderOwnership(params.userId);
+  const { provider } = await resolveProviderOrgAccess(params.userId, "managePortfolio");
   const existing = await prisma.portfolioItem.findFirst({
     where: { id: params.itemId, providerId: provider.id },
   });
@@ -398,12 +749,26 @@ export async function deletePortfolioWork(params: { userId: string; itemId: stri
 }
 
 export async function inviteProviderMember(params: { userId: string; rawInput: unknown }) {
-  const provider = await assertProviderOwnership(params.userId);
+  const { provider, actorRole } = await resolveProviderOrgAccess(params.userId, "manageMembers");
   const input = providerMemberInviteSchema.parse(params.rawInput);
+
+  if (input.role === "OWNER" && actorRole !== "OWNER") {
+    throw new DomainError("Only the organization Owner can grant the OWNER role.", 403, "FORBIDDEN_ROLE");
+  }
+
+  const rawInviteToken = crypto.randomBytes(20).toString("hex");
+  const inviteTokenHash = crypto.createHash("sha256").update(rawInviteToken).digest("hex");
+  const inviteExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
   const member = await prisma.providerMember.upsert({
     where: { providerId_email: { providerId: provider.id, email: input.email } },
-    update: { name: input.name, phone: input.phone || null, role: input.role },
+    update: {
+      name: input.name,
+      phone: input.phone || null,
+      role: input.role,
+      inviteTokenHash,
+      inviteExpiresAt,
+    },
     create: {
       providerId: provider.id,
       name: input.name,
@@ -411,6 +776,8 @@ export async function inviteProviderMember(params: { userId: string; rawInput: u
       phone: input.phone || null,
       role: input.role,
       status: "INVITED",
+      inviteTokenHash,
+      inviteExpiresAt,
     },
   });
 
@@ -425,7 +792,7 @@ export async function inviteProviderMember(params: { userId: string; rawInput: u
     },
   });
 
-  return member;
+  return { member, invitePath: `/invite/${rawInviteToken}` };
 }
 
 export async function updateProviderMemberRole(params: {
@@ -433,7 +800,7 @@ export async function updateProviderMemberRole(params: {
   memberId: string;
   rawInput: unknown;
 }) {
-  const provider = await assertProviderOwnership(params.userId);
+  const { provider, actorRole } = await resolveProviderOrgAccess(params.userId, "manageMembers");
   const input = providerMemberRoleUpdateSchema.parse(params.rawInput);
 
   const existing = await prisma.providerMember.findFirst({
@@ -441,6 +808,9 @@ export async function updateProviderMemberRole(params: {
   });
   if (!existing) {
     throw new DomainError("Team member not found.", 404, "NOT_FOUND");
+  }
+  if ((existing.role === "OWNER" || input.role === "OWNER") && actorRole !== "OWNER") {
+    throw new DomainError("Only the organization Owner can modify OWNER roles.", 403, "FORBIDDEN_ROLE");
   }
 
   return prisma.providerMember.update({
@@ -450,19 +820,22 @@ export async function updateProviderMemberRole(params: {
 }
 
 export async function removeProviderMember(params: { userId: string; memberId: string }) {
-  const provider = await assertProviderOwnership(params.userId);
+  const { provider } = await resolveProviderOrgAccess(params.userId, "manageMembers");
   const existing = await prisma.providerMember.findFirst({
     where: { id: params.memberId, providerId: provider.id },
   });
   if (!existing) {
     throw new DomainError("Team member not found.", 404, "NOT_FOUND");
   }
+  if (existing.role === "OWNER" || existing.userId === provider.ownerUserId) {
+    throw new DomainError("Cannot remove the primary organization Owner.", 400, "CANNOT_REMOVE_OWNER");
+  }
   await prisma.providerMember.delete({ where: { id: existing.id } });
   return { deleted: true };
 }
 
 export async function requestAccountDeletionQuery(params: { userId: string; rawInput: unknown }) {
-  const provider = await assertProviderOwnership(params.userId);
+  const { provider } = await resolveProviderOrgAccess(params.userId, "manageBillingOrDelete");
   const input = accountDeletionQuerySchema.parse(params.rawInput);
 
   const refCode = generateReferenceCode("TR");
@@ -505,36 +878,16 @@ export async function requestAccountDeletionQuery(params: { userId: string; rawI
   return { referenceCode: refCode, submitted: true };
 }
 
-async function verifyClientRequestToken(referenceCode: string, token: string) {
-  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
-  const req = await prisma.projectRequest.findUnique({
-    where: { referenceCode },
-    include: {
-      category: { select: { name: true, slug: true } },
-      assignments: {
-        orderBy: { createdAt: "asc" },
-        include: {
-          provider: {
-            select: { id: true, slug: true, businessName: true, primaryLocality: true, serviceAreasLabel: true },
-          },
-          messages: { orderBy: { createdAt: "asc" } },
-          estimates: { orderBy: { version: "desc" } },
-          agreement: true,
-        },
-      },
-    },
-  });
-
-  if (!req || !req.customerConfirmationTokenHash || req.customerConfirmationTokenHash !== tokenHash) {
-    throw new DomainError("Invalid or expired client enquiry link.", 401, "INVALID_TOKEN");
-  }
-  return req;
-}
-
-export async function getClientEnquiryWorkspace(params: { referenceCode: string; token: string }) {
-  const req = await verifyClientRequestToken(params.referenceCode, params.token);
+export async function getClientEnquiryWorkspace(params: {
+  referenceCode: string;
+  token?: string | null;
+  customerUserId?: string | null;
+}) {
+  const req = await authorizeClientEnquiry(params);
   return {
     referenceCode: req.referenceCode,
+    countryCode: req.countryCode,
+    currencyCode: req.currencyCode,
     categoryName: req.category.name,
     localityText: req.localityText,
     siteAddress: req.siteAddress,
@@ -557,46 +910,85 @@ export async function getClientEnquiryWorkspace(params: { referenceCode: string;
       siteVisitMeetingLink: a.siteVisitMeetingLink,
       siteVisitNotes: a.siteVisitNotes,
       siteVisitCompletedAt: a.siteVisitCompletedAt,
-      provider: a.provider,
+      provider: {
+        id: a.provider.id,
+        slug: a.provider.slug,
+        businessName: a.provider.businessName,
+        accountType: a.provider.accountType,
+        countryCode: a.provider.countryCode,
+        currencyCode: a.provider.currencyCode,
+        primaryLocality: a.provider.primaryLocality,
+        serviceAreasLabel: a.provider.serviceAreasLabel,
+      },
       messages: a.messages,
       estimates: a.estimates,
-      agreement: a.agreement,
+      agreements: a.agreements,
+      agreement: a.agreements[0] ?? null,
+      project: a.project,
     })),
   };
 }
 
 export async function postClientMessage(params: {
   referenceCode: string;
-  token: string;
+  token?: string | null;
+  customerUserId?: string | null;
   assignmentId: string;
   rawInput: unknown;
 }) {
-  const req = await verifyClientRequestToken(params.referenceCode, params.token);
+  const req = await authorizeClientEnquiry({
+    referenceCode: params.referenceCode,
+    token: params.token,
+    customerUserId: params.customerUserId,
+  });
   const assignment = req.assignments.find((a) => a.id === params.assignmentId);
   if (!assignment) {
     throw new DomainError("Studio thread not found for this request.", 404, "NOT_FOUND");
   }
   const input = leadMessageSchema.parse(params.rawInput);
 
-  return prisma.leadMessage.create({
-    data: {
-      assignmentId: assignment.id,
-      senderRole: "CLIENT",
-      senderName: req.customerName,
-      message: input.message,
-      attachmentsJson: input.attachments,
+  return prisma.$transaction(
+    async (tx) => {
+      const msg = await tx.leadMessage.create({
+        data: {
+          assignmentId: assignment.id,
+          senderRole: "CLIENT",
+          senderName: req.customerName,
+          message: input.message,
+          attachmentsJson: input.attachments,
+        },
+      });
+
+      await tx.appNotification.create({
+        data: {
+          userId: assignment.provider.ownerUserId,
+          referenceCode: req.referenceCode,
+          title: `New message from ${req.customerName}`,
+          body: input.message.slice(0, 120),
+          linkPath: "/provider/dashboard",
+          category: "MESSAGE",
+        },
+      });
+
+      return msg;
     },
-  });
+    { maxWait: 10000, timeout: 20000 }
+  );
 }
 
 export async function actOnClientEstimate(params: {
   referenceCode: string;
   assignmentId: string;
   estimateId: string;
+  customerUserId?: string | null;
   rawInput: unknown;
 }) {
   const input = clientEstimateActionSchema.parse(params.rawInput);
-  const req = await verifyClientRequestToken(params.referenceCode, input.token);
+  const req = await authorizeClientEnquiry({
+    referenceCode: params.referenceCode,
+    token: input.token,
+    customerUserId: params.customerUserId,
+  });
   const assignment = req.assignments.find((a) => a.id === params.assignmentId);
   if (!assignment) {
     throw new DomainError("Studio thread not found.", 404, "NOT_FOUND");
@@ -609,7 +1001,22 @@ export async function actOnClientEstimate(params: {
   if (input.action === "APPROVE") {
     const signName = input.clientSignName?.trim() || req.customerName;
     const agreementCode = `AGR-${new Date().getFullYear()}-${crypto.randomInt(1000, 9999)}`;
-    const termsText = `Project Agreement between ${req.customerName} ("Client") and ${assignment.provider.businessName} ("Brand") for ${estimate.title} at ${req.siteAddress || req.localityText}. Approved Estimate v${estimate.version} total: ₹${estimate.amountInr.toLocaleString("en-IN")}. Scope: ${estimate.summary}`;
+    const nextVersion = (assignment.agreements[0]?.version ?? 0) + 1;
+    const termsText = buildAgreementTemplateText({
+      countryCode: req.countryCode,
+      currencyCode: estimate.currencyCode || req.currencyCode,
+      customerName: req.customerName,
+      providerName: assignment.provider.businessName,
+      title: `${estimate.title} — Execution Agreement`,
+      siteLocation: req.siteAddress || req.localityText,
+      version: nextVersion,
+      subtotalAmount: estimate.subtotalAmount || estimate.amountInr,
+      taxLabel: estimate.taxLabel || getCountryConfig(req.countryCode).taxLabel,
+      taxRatePercent: estimate.taxRatePercent,
+      taxAmount: estimate.taxAmount,
+      totalAmount: estimate.amountInr,
+      scopeSummary: estimate.summary,
+    });
 
     return prisma.$transaction(
       async (tx) => {
@@ -623,25 +1030,23 @@ export async function actOnClientEstimate(params: {
           },
         });
 
-        const agreement = await tx.projectAgreement.upsert({
-          where: { assignmentId: assignment.id },
-          update: {
-            estimateId: estimate.id,
-            title: `${estimate.title} — Execution Agreement`,
-            termsText,
-            amountInr: estimate.amountInr,
-            brandSignedAt: estimate.brandSignedAt ?? now,
-            brandSignName: estimate.brandSignName ?? assignment.provider.businessName,
-            clientSignedAt: now,
-            clientSignName: signName,
-            status: "ACTIVE_SIGNED",
-          },
-          create: {
+        await tx.projectAgreement.updateMany({
+          where: { assignmentId: assignment.id, status: "ACTIVE_SIGNED" },
+          data: { status: "SUPERSEDED" },
+        });
+
+        const agreement = await tx.projectAgreement.create({
+          data: {
             assignmentId: assignment.id,
             estimateId: estimate.id,
+            version: nextVersion,
             agreementCode,
             title: `${estimate.title} — Execution Agreement`,
             termsText,
+            currencyCode: estimate.currencyCode || req.currencyCode,
+            subtotalAmount: estimate.subtotalAmount || estimate.amountInr,
+            taxRatePercent: estimate.taxRatePercent,
+            taxAmount: estimate.taxAmount,
             amountInr: estimate.amountInr,
             brandSignedAt: estimate.brandSignedAt ?? now,
             brandSignName: estimate.brandSignName ?? assignment.provider.businessName,
@@ -664,16 +1069,38 @@ export async function actOnClientEstimate(params: {
           },
         });
 
+        const project = await activateProjectFromAgreementTx(tx, {
+          assignmentId: assignment.id,
+          providerId: assignment.provider.id,
+          customerUserId: req.customerUserId,
+          countryCode: req.countryCode,
+          currencyCode: agreement.currencyCode,
+          agreementId: agreement.id,
+          title: agreement.title,
+          contractValue: agreement.amountInr,
+        });
+
         await tx.leadMessage.create({
           data: {
             assignmentId: assignment.id,
             senderRole: "SYSTEM",
             senderName: "Gharsetu",
-            message: `${signName} approved and e-signed Estimate v${estimate.version}. Agreement ${agreement.agreementCode} has been generated with dual e-signatures.`,
+            message: `${signName} approved Estimate v${estimate.version}. Agreement ${agreement.agreementCode} and Project ${project.projectCode} are now ACTIVE.`,
           },
         });
 
-        return { estimate: updatedEst, agreement };
+        await tx.appNotification.create({
+          data: {
+            userId: assignment.provider.ownerUserId,
+            referenceCode: req.referenceCode,
+            title: `Estimate approved! Project ${project.projectCode} active`,
+            body: `${signName} signed Agreement ${agreement.agreementCode}.`,
+            linkPath: "/provider/dashboard",
+            category: "PROJECT",
+          },
+        });
+
+        return { estimate: updatedEst, agreement, project };
       },
       { maxWait: 10000, timeout: 20000 }
     );
@@ -697,7 +1124,18 @@ export async function actOnClientEstimate(params: {
           },
         });
 
-        return { estimate: updatedEst, agreement: null };
+        await tx.appNotification.create({
+          data: {
+            userId: assignment.provider.ownerUserId,
+            referenceCode: req.referenceCode,
+            title: `Revision requested on Estimate v${estimate.version}`,
+            body: reason,
+            linkPath: "/provider/dashboard",
+            category: "ESTIMATE",
+          },
+        });
+
+        return { estimate: updatedEst, agreement: null, project: null };
       },
       { maxWait: 10000, timeout: 20000 }
     );
@@ -725,9 +1163,8 @@ export async function actOnClientEstimate(params: {
         },
       });
 
-      return { estimate: updatedEst, agreement: null };
+      return { estimate: updatedEst, agreement: null, project: null };
     },
     { maxWait: 10000, timeout: 20000 }
   );
 }
-

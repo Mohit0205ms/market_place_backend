@@ -8,7 +8,8 @@ import {
 } from "@prisma/client";
 import { prisma } from "../db/prisma.js";
 import { hashPassword } from "../auth/password.js";
-import { CONSENT_VERSION, type LeadStatusKey } from "../domain/constants.js";
+import { CONSENT_VERSION, MEMBER_ROLES, ROLE_PERMISSIONS, type LeadStatusKey, type MemberRoleKey } from "../domain/constants.js";
+import { getCountryConfig, normalizeGlobalPhone } from "../domain/regions.js";
 import {
   computeProfileCompleteness,
   isValidLeadTransition,
@@ -62,6 +63,9 @@ export async function submitProviderApplication(rawInput: unknown, ipHash?: stri
   });
 
   const catSlugToId = new Map(categories.map((c) => [c.slug, c.id]));
+  const countryCfg = getCountryConfig(input.countryCode);
+  const currencyCode = (input.currencyCode || countryCfg.currencyCode).toUpperCase();
+  const normalizedPhone = normalizeGlobalPhone(input.businessPhone, countryCfg.code);
 
   const created = await prisma.$transaction(
     async (tx) => {
@@ -70,7 +74,8 @@ export async function submitProviderApplication(rawInput: unknown, ipHash?: stri
           email: input.email,
           passwordHash: hashPassword(input.password),
           fullName: input.fullName,
-          phone: input.businessPhone,
+          phone: normalizedPhone,
+          countryCode: countryCfg.code,
           role: UserRole.PROVIDER,
         },
       });
@@ -79,10 +84,13 @@ export async function submitProviderApplication(rawInput: unknown, ipHash?: stri
         data: {
           slug: uniqueSlug,
           ownerUserId: user.id,
+          accountType: input.accountType,
           businessName: input.businessName,
           websiteUrl: input.websiteUrl || null,
           tagline: input.tagline,
           overview: input.overview,
+          countryCode: countryCfg.code,
+          currencyCode,
           primaryCitySlug: input.primaryCitySlug.toLowerCase(),
           primaryLocality: input.primaryLocality,
           serviceAreasLabel: input.serviceAreasLabel,
@@ -92,7 +100,7 @@ export async function submitProviderApplication(rawInput: unknown, ipHash?: stri
           maxBudgetLakhs: input.maxBudgetLakhs ?? null,
           establishedYear: input.establishedYear ?? null,
           gstOrRegistrationRef: input.gstOrRegistrationRef || null,
-          businessPhone: input.businessPhone,
+          businessPhone: normalizedPhone,
           businessEmail: input.email,
           coFounderName: input.coFounderName || null,
           coFounderPhone: input.coFounderPhone || null,
@@ -113,20 +121,21 @@ export async function submitProviderApplication(rawInput: unknown, ipHash?: stri
           members: {
             create: [
               {
+                userId: user.id,
                 name: input.fullName,
                 email: input.email,
-                phone: input.businessPhone,
+                phone: normalizedPhone,
                 role: "OWNER",
                 status: "ACTIVE",
               },
-              ...(input.coFounderName && input.coFounderEmail
+              ...(input.accountType === "BUSINESS" && input.coFounderName && input.coFounderEmail
                 ? [
                     {
                       name: input.coFounderName,
                       email: input.coFounderEmail,
                       phone: input.coFounderPhone || null,
                       role: "ADMIN",
-                      status: "ACTIVE",
+                      status: "INVITED",
                     },
                   ]
                 : []),
@@ -230,9 +239,16 @@ export async function submitProviderApplication(rawInput: unknown, ipHash?: stri
   };
 }
 
-export async function getProviderWorkspaceForUser(userId: string) {
+export type PermissionKey = keyof (typeof ROLE_PERMISSIONS)["OWNER"];
+
+export async function resolveProviderOrgAccess(userId: string, requiredPermission?: PermissionKey) {
   const provider = await prisma.providerBusiness.findFirst({
-    where: { ownerUserId: userId },
+    where: {
+      OR: [
+        { ownerUserId: userId },
+        { members: { some: { userId, status: "ACTIVE" } } },
+      ],
+    },
     include: {
       categories: { include: { category: true } },
       portfolioItems: { orderBy: { displayOrder: "asc" } },
@@ -241,39 +257,93 @@ export async function getProviderWorkspaceForUser(userId: string) {
     },
   });
 
-  if (!provider) return null;
+  if (!provider) {
+    throw new DomainError("Provider workspace not found.", 404, "NOT_FOUND");
+  }
 
-  const assignments = await prisma.providerLeadAssignment.findMany({
-    where: { providerId: provider.id },
-    orderBy: { createdAt: "desc" },
-    include: {
-      request: {
-        select: {
-          id: true,
-          referenceCode: true,
-          localityText: true,
-          siteAddress: true,
-          citySlug: true,
-          propertyType: true,
-          projectStage: true,
-          scopeDescription: true,
-          mediaAttachmentsJson: true,
-          startTiming: true,
-          budgetRange: true,
-          customerName: true,
-          customerPhone: true,
-          customerEmail: true,
-          preferredContactMethod: true,
-          createdAt: true,
-          category: { select: { name: true, slug: true } },
+  let actorRole: MemberRoleKey = "VIEWER";
+  if (provider.ownerUserId === userId) {
+    actorRole = "OWNER";
+  } else {
+    const membership = provider.members.find((m) => m.userId === userId && m.status === "ACTIVE");
+    if (membership && (MEMBER_ROLES as readonly string[]).includes(membership.role)) {
+      actorRole = membership.role as MemberRoleKey;
+    }
+  }
+
+  const permissions = ROLE_PERMISSIONS[actorRole];
+  if (requiredPermission && !permissions[requiredPermission]) {
+    throw new DomainError(
+      `Your team role (${actorRole}) does not have permission for this action.`,
+      403,
+      "FORBIDDEN_ROLE"
+    );
+  }
+
+  return { provider, actorRole, permissions };
+}
+
+export async function getProviderWorkspaceForUser(userId: string) {
+  const access = await resolveProviderOrgAccess(userId).catch((err) => {
+    if (err instanceof DomainError && err.status === 404) return null;
+    throw err;
+  });
+  if (!access) return null;
+  const { provider, actorRole, permissions } = access;
+
+  const [assignments, notifications] = await Promise.all([
+    prisma.providerLeadAssignment.findMany({
+      where: { providerId: provider.id },
+      orderBy: { createdAt: "desc" },
+      include: {
+        assignedMember: { select: { id: true, name: true, role: true, email: true } },
+        request: {
+          select: {
+            id: true,
+            referenceCode: true,
+            countryCode: true,
+            currencyCode: true,
+            localityText: true,
+            siteAddress: true,
+            citySlug: true,
+            propertyType: true,
+            projectStage: true,
+            scopeDescription: true,
+            mediaAttachmentsJson: true,
+            startTiming: true,
+            budgetRange: true,
+            customerName: true,
+            customerPhone: true,
+            customerEmail: true,
+            preferredContactMethod: true,
+            createdAt: true,
+            category: { select: { name: true, slug: true } },
+          },
+        },
+        statusHistory: { orderBy: { createdAt: "desc" }, take: 10 },
+        messages: { orderBy: { createdAt: "asc" } },
+        estimates: { orderBy: { version: "desc" } },
+        agreements: { orderBy: { version: "desc" } },
+        project: {
+          include: {
+            milestones: { orderBy: { displayOrder: "asc" } },
+            tasks: {
+              orderBy: { createdAt: "asc" },
+              include: { assignedMember: { select: { id: true, name: true, role: true } } },
+            },
+            updates: { orderBy: { createdAt: "desc" } },
+            changeOrders: { orderBy: { version: "desc" } },
+            review: true,
+          },
         },
       },
-      statusHistory: { orderBy: { createdAt: "desc" }, take: 10 },
-      messages: { orderBy: { createdAt: "asc" } },
-      estimates: { orderBy: { version: "desc" } },
-      agreement: true,
-    },
-  });
+    }),
+    prisma.appNotification.findMany({
+      where: { userId },
+      orderBy: { createdAt: "desc" },
+      take: 30,
+    }),
+  ]);
 
   const approvedPortfolioCount = provider.portfolioItems.filter(
     (item) => item.moderationStatus === PortfolioModerationStatus.APPROVED
@@ -303,24 +373,19 @@ export async function getProviderWorkspaceForUser(userId: string) {
     activeCount: assignments.filter((a) =>
       ["CONTACTED", "CONSULTATION_PLANNED", "PROPOSAL_SENT"].includes(a.status)
     ).length,
+    activeProjectsCount: assignments.filter((a) => a.project && a.project.status !== "COMPLETED").length,
     wonCount: assignments.filter((a) => a.status === LeadStatus.WON).length,
-    completedCount: assignments.filter((a) => a.status === LeadStatus.WON || Boolean(a.agreement)).length,
+    completedCount: assignments.filter((a) => a.project?.status === "COMPLETED" || a.status === LeadStatus.WON).length,
     closedCount: assignments.filter((a) =>
       ["LOST", "CLOSED_UNQUALIFIED"].includes(a.status)
     ).length,
   };
 
-  return { provider, completeness, assignments, funnelCounts };
+  return { provider, actorRole, permissions, completeness, assignments, notifications, funnelCounts };
 }
 
 export async function toggleProviderAvailability(userId: string, isAcceptingLeads: boolean) {
-  const provider = await prisma.providerBusiness.findFirst({
-    where: { ownerUserId: userId },
-    select: { id: true, isAcceptingLeads: true },
-  });
-  if (!provider) {
-    throw new DomainError("Provider business not found.", 404, "NOT_FOUND");
-  }
+  const { provider } = await resolveProviderOrgAccess(userId, "manageProfile");
 
   return prisma.$transaction(async (tx) => {
     const res = await tx.providerBusiness.update({
@@ -352,16 +417,17 @@ export async function updateProviderLeadStatus(params: {
   rawInput: unknown;
 }) {
   const input = leadStatusUpdateSchema.parse(params.rawInput);
+  const { provider } = await resolveProviderOrgAccess(params.userId, "manageLeads");
 
   const assignment = await prisma.providerLeadAssignment.findUnique({
     where: { id: params.assignmentId },
     include: {
-      provider: { select: { id: true, ownerUserId: true, primaryCitySlug: true } },
+      provider: { select: { id: true, primaryCitySlug: true } },
       request: { select: { id: true, referenceCode: true } },
     },
   });
 
-  if (!assignment || assignment.provider.ownerUserId !== params.userId) {
+  if (!assignment || assignment.provider.id !== provider.id) {
     throw new DomainError("Lead assignment not found.", 404, "NOT_FOUND");
   }
 
@@ -426,17 +492,7 @@ export async function updateProviderProfileDetails(params: {
   minBudgetLakhs: number;
   maxBudgetLakhs: number | null;
 }) {
-  const provider = await prisma.providerBusiness.findFirst({
-    where: { ownerUserId: params.userId },
-    include: {
-      categories: true,
-      portfolioItems: { where: { moderationStatus: PortfolioModerationStatus.APPROVED } },
-    },
-  });
-
-  if (!provider) {
-    throw new DomainError("Provider business not found.", 404, "NOT_FOUND");
-  }
+  const { provider } = await resolveProviderOrgAccess(params.userId, "manageProfile");
 
   const completeness = computeProfileCompleteness({
     businessName: provider.businessName,
@@ -448,7 +504,9 @@ export async function updateProviderProfileDetails(params: {
     gstOrRegistrationRef: provider.gstOrRegistrationRef,
     establishedYear: provider.establishedYear,
     categoriesCount: provider.categories.length,
-    approvedPortfolioCount: provider.portfolioItems.length,
+    approvedPortfolioCount: provider.portfolioItems.filter(
+      (item) => item.moderationStatus === PortfolioModerationStatus.APPROVED
+    ).length,
     attestationAccepted: Boolean(provider.attestationAcceptedAt),
   });
 

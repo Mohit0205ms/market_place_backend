@@ -9,12 +9,9 @@ import {
 } from "@prisma/client";
 import { prisma } from "../db/prisma.js";
 import { buildCustomerConsentText, CONSENT_VERSION } from "../domain/constants.js";
-import {
-  computeRequestContentHash,
-  generateReferenceCode,
-  rankProviders,
-} from "../domain/marketplace.js";
-import { normalizeIndianPhone, projectRequestSchema } from "../domain/validation.js";
+import { computeRequestContentHash, generateReferenceCode, rankProviders } from "../domain/marketplace.js";
+import { getCountryConfig, normalizeGlobalPhone } from "../domain/regions.js";
+import { projectRequestSchema } from "../domain/validation.js";
 import { DomainError } from "../http/errors.js";
 import { processPendingOutboxBatch } from "./notificationWorker.js";
 
@@ -22,11 +19,14 @@ const DEFAULT_ROUTING_CAP = Number(process.env.DEFAULT_ROUTING_CAP ?? "3");
 
 export async function submitProjectRequest(params: {
   rawInput: unknown;
+  customerUserId?: string | null;
   idempotencyKey?: string | null;
   ipHash?: string | null;
   deviceClass?: string;
 }) {
   const input = projectRequestSchema.parse(params.rawInput);
+  const countryCfg = getCountryConfig(input.countryCode);
+  const currencyCode = (input.currencyCode || countryCfg.currencyCode).toUpperCase();
 
   if (params.idempotencyKey) {
     const existing = await prisma.projectRequest.findUnique({
@@ -65,7 +65,7 @@ export async function submitProjectRequest(params: {
     });
   }
 
-  const normalizedPhone = normalizeIndianPhone(input.customerPhone || "");
+  const normalizedPhone = normalizeGlobalPhone(input.customerPhone || "", countryCfg.code);
   const contactIdentifier = normalizedPhone || input.customerEmail || input.customerName;
   const contentHash = computeRequestContentHash({
     phoneOrEmail: contactIdentifier,
@@ -92,6 +92,7 @@ export async function submitProjectRequest(params: {
     },
     select: {
       id: true,
+      ownerUserId: true,
       businessName: true,
       businessEmail: true,
       primaryLocality: true,
@@ -118,6 +119,7 @@ export async function submitProjectRequest(params: {
 
   const selectedProviders: {
     id: string;
+    ownerUserId: string;
     businessName: string;
     businessEmail: string;
     routingType: RoutingType;
@@ -130,6 +132,7 @@ export async function submitProjectRequest(params: {
       if (match) {
         selectedProviders.push({
           id: match.id,
+          ownerUserId: match.ownerUserId,
           businessName: match.businessName,
           businessEmail: match.businessEmail,
           routingType: RoutingType.DIRECT_REQUEST,
@@ -143,6 +146,7 @@ export async function submitProjectRequest(params: {
       if (selectedProviders.some((s) => s.id === item.provider.id)) continue;
       selectedProviders.push({
         id: item.provider.id,
+        ownerUserId: item.provider.ownerUserId,
         businessName: item.provider.businessName,
         businessEmail: item.provider.businessEmail,
         routingType: RoutingType.AUTO,
@@ -169,6 +173,9 @@ export async function submitProjectRequest(params: {
           idempotencyKey: params.idempotencyKey || null,
           contentHash,
           categoryId: category.id,
+          customerUserId: params.customerUserId || null,
+          countryCode: countryCfg.code,
+          currencyCode,
           citySlug: input.citySlug.toLowerCase(),
           localityText: input.localityText,
           siteAddress: input.siteAddress || null,
@@ -262,6 +269,18 @@ export async function submitProjectRequest(params: {
                   citySlug: input.citySlug.toLowerCase(),
                   inboxUrl: "/provider/leads",
                 },
+              })),
+            })
+          : Promise.resolve(),
+        selectedProviders.length > 0
+          ? tx.appNotification.createMany({
+              data: selectedProviders.map((sp) => ({
+                userId: sp.ownerUserId,
+                referenceCode,
+                title: `New enquiry ${referenceCode}`,
+                body: `${input.customerName} submitted a ${category.name} enquiry for ${input.localityText} (${input.budgetRange}).`,
+                linkPath: "/provider/dashboard",
+                category: "LEAD",
               })),
             })
           : Promise.resolve(),

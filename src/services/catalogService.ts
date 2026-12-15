@@ -6,8 +6,11 @@ import { formatBudgetRangeInr } from "../domain/constants.js";
 export interface PublicProviderSummary {
   id: string;
   slug: string;
+  accountType: string;
   businessName: string;
   tagline: string;
+  countryCode: string;
+  currencyCode: string;
   primaryCitySlug: string;
   primaryLocality: string;
   serviceAreasLabel: string;
@@ -16,6 +19,8 @@ export interface PublicProviderSummary {
   minBudgetLakhs: number;
   maxBudgetLakhs: number | null;
   budgetLabel: string;
+  averageRating: number;
+  reviewsCount: number;
   categories: { slug: string; name: string }[];
   coverImageUrl: string;
   coverImageAlt: string;
@@ -48,6 +53,8 @@ export async function getCities() {
       slug: true,
       name: true,
       state: true,
+      countryCode: true,
+      currencyCode: true,
       localities: true,
       isLaunchActive: true,
     },
@@ -111,8 +118,11 @@ export async function searchProviders(params: SearchProvidersParams): Promise<{
     select: {
       id: true,
       slug: true,
+      accountType: true,
       businessName: true,
       tagline: true,
+      countryCode: true,
+      currencyCode: true,
       primaryCitySlug: true,
       primaryLocality: true,
       serviceAreasLabel: true,
@@ -120,6 +130,8 @@ export async function searchProviders(params: SearchProvidersParams): Promise<{
       propertyTypes: true,
       minBudgetLakhs: true,
       maxBudgetLakhs: true,
+      averageRating: true,
+      reviewsCount: true,
       profileCompletenessScore: true,
       categories: {
         select: { category: { select: { slug: true, name: true } } },
@@ -160,8 +172,11 @@ export async function searchProviders(params: SearchProvidersParams): Promise<{
   const providers: PublicProviderSummary[] = ranked.map(({ provider, matchReasons }) => ({
     id: provider.id,
     slug: provider.slug,
+    accountType: provider.accountType,
     businessName: provider.businessName,
     tagline: provider.tagline,
+    countryCode: provider.countryCode,
+    currencyCode: provider.currencyCode,
     primaryCitySlug: provider.primaryCitySlug,
     primaryLocality: provider.primaryLocality,
     serviceAreasLabel: provider.serviceAreasLabel,
@@ -170,6 +185,8 @@ export async function searchProviders(params: SearchProvidersParams): Promise<{
     minBudgetLakhs: provider.minBudgetLakhs,
     maxBudgetLakhs: provider.maxBudgetLakhs,
     budgetLabel: formatBudgetRangeInr(provider.minBudgetLakhs),
+    averageRating: provider.averageRating,
+    reviewsCount: provider.reviewsCount,
     categories: provider.categories.map((c) => c.category),
     coverImageUrl: provider.portfolioItems[0]?.imageUrl ?? "/images/cat-interiors.jpg",
     coverImageAlt: provider.portfolioItems[0]?.imageAlt ?? `${provider.businessName} residential project`,
@@ -195,9 +212,12 @@ export async function getPublicProviderBySlug(slug: string) {
     select: {
       id: true,
       slug: true,
+      accountType: true,
       businessName: true,
       tagline: true,
       overview: true,
+      countryCode: true,
+      currencyCode: true,
       primaryCitySlug: true,
       primaryLocality: true,
       serviceAreasLabel: true,
@@ -210,6 +230,8 @@ export async function getPublicProviderBySlug(slug: string) {
       coFounderName: true,
       verificationChecksJson: true,
       isAcceptingLeads: true,
+      averageRating: true,
+      reviewsCount: true,
       categories: {
         select: { category: { select: { id: true, slug: true, name: true } } },
       },
@@ -234,6 +256,23 @@ export async function getPublicProviderBySlug(slug: string) {
           clientName: true,
           isFeatured: true,
           category: { select: { name: true, slug: true } },
+        },
+      },
+      reviews: {
+        orderBy: { createdAt: "desc" },
+        take: 20,
+        select: {
+          id: true,
+          reviewerName: true,
+          overallRating: true,
+          qualityRating: true,
+          timelinessRating: true,
+          communicationRating: true,
+          comment: true,
+          providerReply: true,
+          providerRepliedAt: true,
+          isVerified: true,
+          createdAt: true,
         },
       },
     },

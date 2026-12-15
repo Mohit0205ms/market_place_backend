@@ -96,18 +96,24 @@ model User {
   passwordHash String
   fullName     String
   phone        String?
+  countryCode  String   @default("IN")
   role         UserRole @default(CUSTOMER)
   isActive     Boolean  @default(true)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  sessions              Session[]
-  ownedBusinesses       ProviderBusiness[]
-  assignedLeads         ProviderLeadAssignment[] @relation("AssignedBy")
-  leadStatusChanges     LeadStatusHistory[]
-  subscriptionUpdates   ProviderSubscription[]   @relation("SubscriptionUpdatedBy")
-  resolvedReports       TrustReport[]            @relation("ReportResolvedBy")
-  auditEvents           AuditEvent[]
+  sessions            Session[]
+  ownedBusinesses     ProviderBusiness[]
+  providerMemberships ProviderMember[]         @relation("UserMemberAccount")
+  customerRequests    ProjectRequest[]         @relation("CustomerRequests")
+  customerProjects    Project[]                @relation("CustomerProjects")
+  authoredReviews     ProjectReview[]          @relation("ReviewAuthor")
+  notifications       AppNotification[]
+  assignedLeads       ProviderLeadAssignment[] @relation("AssignedBy")
+  leadStatusChanges   LeadStatusHistory[]
+  subscriptionUpdates ProviderSubscription[]   @relation("SubscriptionUpdatedBy")
+  resolvedReports     TrustReport[]            @relation("ReportResolvedBy")
+  auditEvents         AuditEvent[]
 
   @@index([role, isActive])
 }
@@ -151,6 +157,8 @@ model ServiceCity {
   slug           String   @unique
   name           String
   state          String
+  countryCode    String   @default("IN")
+  currencyCode   String   @default("INR")
   localities     String[]
   isLaunchActive Boolean  @default(true)
   displayOrder   Int      @default(0)
@@ -164,9 +172,12 @@ model ProviderBusiness {
   id                       String             @id @default(cuid())
   slug                     String             @unique
   ownerUserId              String
+  accountType              String             @default("BUSINESS")
   businessName             String
   tagline                  String
   overview                 String
+  countryCode              String             @default("IN")
+  currencyCode             String             @default("INR")
   primaryCitySlug          String
   primaryLocality          String
   serviceAreasLabel        String
@@ -188,6 +199,8 @@ model ProviderBusiness {
   attestationAcceptedAt    DateTime?
   isAcceptingLeads         Boolean            @default(true)
   profileCompletenessScore Int                @default(0)
+  averageRating            Float              @default(0)
+  reviewsCount             Int                @default(0)
   deletionRequestedAt      DateTime?
   deletionReason           String?
   createdAt                DateTime           @default(now())
@@ -200,6 +213,8 @@ model ProviderBusiness {
   subscription      ProviderSubscription?
   leadAssignments   ProviderLeadAssignment[]
   preferredRequests ProjectRequest[]         @relation("PreferredProvider")
+  projects          Project[]
+  reviews           ProjectReview[]
   reports           TrustReport[]
 
   @@index([primaryCitySlug, verificationStatus, isAcceptingLeads])
@@ -207,20 +222,28 @@ model ProviderBusiness {
 }
 
 model ProviderMember {
-  id         String   @id @default(cuid())
-  providerId String
-  name       String
-  email      String
-  phone      String?
-  role       String   @default("MANAGER")
-  status     String   @default("INVITED")
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id              String    @id @default(cuid())
+  providerId      String
+  userId          String?
+  name            String
+  email           String
+  phone           String?
+  role            String    @default("MANAGER")
+  status          String    @default("INVITED")
+  inviteTokenHash String?   @unique
+  inviteExpiresAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
-  provider ProviderBusiness @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  provider      ProviderBusiness         @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  user          User?                    @relation("UserMemberAccount", fields: [userId], references: [id], onDelete: SetNull)
+  assignedLeads ProviderLeadAssignment[] @relation("AssignedMember")
+  assignedTasks ProjectTask[]
 
   @@unique([providerId, email])
+  @@unique([providerId, userId])
   @@index([providerId])
+  @@index([userId])
 }
 
 model ProviderCategory {
@@ -293,6 +316,9 @@ model ProjectRequest {
   idempotencyKey                String?              @unique
   contentHash                   String
   categoryId                    String
+  customerUserId                String?
+  countryCode                   String               @default("IN")
+  currencyCode                  String               @default("INR")
   citySlug                      String
   localityText                  String
   siteAddress                   String?
@@ -317,18 +343,21 @@ model ProjectRequest {
   updatedAt                     DateTime             @updatedAt
 
   category          ServiceCategory          @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  customerUser      User?                    @relation("CustomerRequests", fields: [customerUserId], references: [id], onDelete: SetNull)
   preferredProvider ProviderBusiness?        @relation("PreferredProvider", fields: [preferredProviderId], references: [id], onDelete: SetNull)
   assignments       ProviderLeadAssignment[]
 
   @@index([citySlug, routingStatus, createdAt])
   @@index([contentHash, createdAt])
   @@index([categoryId])
+  @@index([customerUserId])
 }
 
 model ProviderLeadAssignment {
   id                   String      @id @default(cuid())
   requestId            String
   providerId           String
+  assignedMemberId     String?
   status               LeadStatus  @default(NEW)
   brandDecision        String      @default("PENDING")
   isStarred            Boolean     @default(false)
@@ -349,13 +378,15 @@ model ProviderLeadAssignment {
   createdAt            DateTime    @default(now())
   updatedAt            DateTime    @updatedAt
 
-  request       ProjectRequest      @relation(fields: [requestId], references: [id], onDelete: Cascade)
-  provider      ProviderBusiness    @relation(fields: [providerId], references: [id], onDelete: Cascade)
-  assignedBy    User?               @relation("AssignedBy", fields: [assignedByUserId], references: [id], onDelete: SetNull)
-  statusHistory LeadStatusHistory[]
-  messages      LeadMessage[]
-  estimates     EstimateProposal[]
-  agreement     ProjectAgreement?
+  request        ProjectRequest      @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  provider       ProviderBusiness    @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  assignedBy     User?               @relation("AssignedBy", fields: [assignedByUserId], references: [id], onDelete: SetNull)
+  assignedMember ProviderMember?     @relation("AssignedMember", fields: [assignedMemberId], references: [id], onDelete: SetNull)
+  statusHistory  LeadStatusHistory[]
+  messages       LeadMessage[]
+  estimates      EstimateProposal[]
+  agreements     ProjectAgreement[]
+  project        Project?
 
   @@unique([requestId, providerId])
   @@index([providerId, status, createdAt])
@@ -381,6 +412,11 @@ model EstimateProposal {
   assignmentId   String
   version        Int       @default(1)
   title          String
+  currencyCode   String    @default("INR")
+  subtotalAmount Int       @default(0)
+  taxRatePercent Float     @default(0)
+  taxAmount      Int       @default(0)
+  taxLabel       String    @default("GST")
   amountInr      Int
   summary        String
   lineItemsJson  Json      @default("[]")
@@ -400,21 +436,191 @@ model EstimateProposal {
 }
 
 model ProjectAgreement {
-  id             String    @id @default(cuid())
-  assignmentId   String    @unique
-  estimateId     String
-  agreementCode  String    @unique
-  title          String
-  termsText      String
-  amountInr      Int
-  brandSignedAt  DateTime?
-  brandSignName  String?
-  clientSignedAt DateTime?
-  clientSignName String?
-  status         String    @default("ACTIVE_SIGNED")
-  createdAt      DateTime  @default(now())
+  id                String    @id @default(cuid())
+  assignmentId      String
+  estimateId        String
+  version           Int       @default(1)
+  agreementCode     String    @unique
+  title             String
+  termsText         String
+  currencyCode      String    @default("INR")
+  subtotalAmount    Int       @default(0)
+  taxRatePercent    Float     @default(0)
+  taxAmount         Int       @default(0)
+  amountInr         Int
+  signatureProvider String    @default("GHARSETU_AUDIT_CONSENT")
+  brandSignedAt     DateTime?
+  brandSignName     String?
+  clientSignedAt    DateTime?
+  clientSignName    String?
+  clientFeedback    String?
+  status            String    @default("ACTIVE_SIGNED")
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
-  assignment ProviderLeadAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  assignment   ProviderLeadAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  changeOrders ChangeOrder[]
+
+  @@index([assignmentId, version])
+}
+
+model Project {
+  id                  String    @id @default(cuid())
+  projectCode         String    @unique
+  assignmentId        String    @unique
+  providerId          String
+  customerUserId      String?
+  activeAgreementId   String?
+  title               String
+  countryCode         String    @default("IN")
+  currencyCode        String    @default("INR")
+  contractValue       Int
+  status              String    @default("ACTIVE")
+  startDate           DateTime  @default(now())
+  targetEndDate       DateTime?
+  handoverRequestedAt DateTime?
+  handoverNotes       String?
+  handoverCertUrl     String?
+  completedAt         DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  assignment   ProviderLeadAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  provider     ProviderBusiness       @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  customerUser User?                  @relation("CustomerProjects", fields: [customerUserId], references: [id], onDelete: SetNull)
+  milestones   ProjectMilestone[]
+  tasks        ProjectTask[]
+  updates      ProjectUpdate[]
+  changeOrders ChangeOrder[]
+  review       ProjectReview?
+
+  @@index([providerId, status])
+  @@index([customerUserId, status])
+}
+
+model ChangeOrder {
+  id                String    @id @default(cuid())
+  projectId         String
+  agreementId       String
+  version           Int       @default(1)
+  title             String
+  description       String
+  currencyCode      String    @default("INR")
+  amountDelta       Int       @default(0)
+  timelineDeltaDays Int       @default(0)
+  status            String    @default("SENT")
+  brandSignName     String?
+  brandSignedAt     DateTime?
+  clientSignName    String?
+  clientSignedAt    DateTime?
+  clientFeedback    String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  project   Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  agreement ProjectAgreement @relation(fields: [agreementId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, version])
+}
+
+model ProjectMilestone {
+  id               String    @id @default(cuid())
+  projectId        String
+  title            String
+  description      String?
+  displayOrder     Int       @default(1)
+  dueDate          DateTime?
+  amount           Int       @default(0)
+  status           String    @default("PENDING")
+  deliverableUrl   String?
+  clientReviewNote String?
+  approvedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  project Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tasks   ProjectTask[]
+
+  @@index([projectId, displayOrder])
+}
+
+model ProjectTask {
+  id               String    @id @default(cuid())
+  projectId        String
+  milestoneId      String?
+  assignedMemberId String?
+  title            String
+  description      String?
+  priority         String    @default("MEDIUM")
+  status           String    @default("TODO")
+  dueDate          DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  project        Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  milestone      ProjectMilestone? @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
+  assignedMember ProviderMember?   @relation(fields: [assignedMemberId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, status])
+}
+
+model ProjectUpdate {
+  id              String   @id @default(cuid())
+  projectId       String
+  authorName      String
+  authorRole      String
+  updateType      String   @default("PROGRESS")
+  visibility      String   @default("SHARED_WITH_CLIENT")
+  title           String
+  notes           String
+  attachmentsJson Json     @default("[]")
+  snagStatus      String?
+  createdAt       DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+}
+
+model ProjectReview {
+  id                  String    @id @default(cuid())
+  projectId           String    @unique
+  providerId          String
+  authorUserId        String?
+  reviewerName        String
+  overallRating       Int
+  qualityRating       Int
+  timelinessRating    Int
+  communicationRating Int
+  comment             String
+  providerReply       String?
+  providerRepliedAt   DateTime?
+  isVerified          Boolean   @default(true)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  project  Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  provider ProviderBusiness @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  author   User?            @relation("ReviewAuthor", fields: [authorUserId], references: [id], onDelete: SetNull)
+
+  @@index([providerId, createdAt])
+}
+
+model AppNotification {
+  id            String   @id @default(cuid())
+  userId        String?
+  referenceCode String?
+  title         String
+  body          String
+  linkPath      String?
+  category      String   @default("GENERAL")
+  isRead        Boolean  @default(false)
+  createdAt     DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@index([referenceCode, createdAt])
 }
 
 model LeadStatusHistory {

@@ -11,11 +11,14 @@ import {
 } from "@prisma/client";
 import { prisma } from "../db/prisma.js";
 import {
+  adminCategorySchema,
+  adminCitySchema,
   moderationDecisionSchema,
   rerouteSchema,
   resolveReportSchema,
   subscriptionUpdateSchema,
 } from "../domain/validation.js";
+import { getCountryConfig } from "../domain/regions.js";
 import { DomainError } from "../http/errors.js";
 import { processPendingOutboxBatch } from "./notificationWorker.js";
 
@@ -30,6 +33,8 @@ export async function getAdminDashboardData() {
     respondedAssignments,
     wonAssignments,
     confirmedConnections,
+    categories,
+    cities,
   ] = await Promise.all([
     prisma.providerBusiness.findMany({
       orderBy: [{ verificationStatus: "asc" }, { createdAt: "desc" }],
@@ -69,6 +74,8 @@ export async function getAdminDashboardData() {
     prisma.providerLeadAssignment.count({ where: { status: { not: LeadStatus.NEW } } }),
     prisma.providerLeadAssignment.count({ where: { status: LeadStatus.WON } }),
     prisma.projectRequest.count({ where: { customerConfirmedAt: { not: null } } }),
+    prisma.serviceCategory.findMany({ orderBy: { displayOrder: "asc" } }),
+    prisma.serviceCity.findMany({ orderBy: { displayOrder: "asc" } }),
   ]);
 
   const metrics = {
@@ -85,7 +92,7 @@ export async function getAdminDashboardData() {
     waitlistCount,
   };
 
-  return { metrics, providers, requests, reports, auditEvents };
+  return { metrics, providers, requests, reports, auditEvents, categories, cities };
 }
 
 export async function moderateProvider(params: {
@@ -451,5 +458,84 @@ export async function exportFunnelCsv(): Promise<string> {
   });
 
   return [headers.join(","), ...rows].join("\n");
+}
+
+export async function upsertAdminCategory(params: { adminUserId: string; rawInput: unknown }) {
+  const input = adminCategorySchema.parse(params.rawInput);
+  const category = await prisma.serviceCategory.upsert({
+    where: { slug: input.slug },
+    update: {
+      name: input.name,
+      shortDescription: input.shortDescription,
+      ctaLabel: input.ctaLabel,
+      imageUrl: input.imageUrl,
+      imageAlt: input.imageAlt,
+      displayOrder: input.displayOrder,
+      isActive: input.isActive,
+    },
+    create: {
+      slug: input.slug,
+      name: input.name,
+      shortDescription: input.shortDescription,
+      ctaLabel: input.ctaLabel,
+      imageUrl: input.imageUrl,
+      imageAlt: input.imageAlt,
+      displayOrder: input.displayOrder,
+      isActive: input.isActive,
+    },
+  });
+
+  await prisma.auditEvent.create({
+    data: {
+      actorUserId: params.adminUserId,
+      actorRole: UserRole.ADMIN,
+      action: "CATALOG_CATEGORY_UPSERTED",
+      entityType: "SERVICE_CATEGORY",
+      entityId: category.id,
+      reason: `Saved category "${category.name}" (active=${category.isActive}).`,
+    },
+  });
+
+  return category;
+}
+
+export async function upsertAdminCity(params: { adminUserId: string; rawInput: unknown }) {
+  const input = adminCitySchema.parse(params.rawInput);
+  const cfg = getCountryConfig(input.countryCode);
+  const city = await prisma.serviceCity.upsert({
+    where: { slug: input.slug },
+    update: {
+      name: input.name,
+      state: input.state,
+      countryCode: cfg.code,
+      currencyCode: (input.currencyCode || cfg.currencyCode).toUpperCase(),
+      localities: input.localities,
+      isLaunchActive: input.isLaunchActive,
+      displayOrder: input.displayOrder,
+    },
+    create: {
+      slug: input.slug,
+      name: input.name,
+      state: input.state,
+      countryCode: cfg.code,
+      currencyCode: (input.currencyCode || cfg.currencyCode).toUpperCase(),
+      localities: input.localities,
+      isLaunchActive: input.isLaunchActive,
+      displayOrder: input.displayOrder,
+    },
+  });
+
+  await prisma.auditEvent.create({
+    data: {
+      actorUserId: params.adminUserId,
+      actorRole: UserRole.ADMIN,
+      action: "CATALOG_CITY_UPSERTED",
+      entityType: "SERVICE_CITY",
+      entityId: city.id,
+      reason: `Saved city "${city.name}" (${cfg.code}, active=${city.isLaunchActive}).`,
+    },
+  });
+
+  return city;
 }
 

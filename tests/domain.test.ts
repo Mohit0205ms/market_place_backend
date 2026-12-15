@@ -13,6 +13,15 @@ import {
 import { hashPassword, verifyPassword } from "../src/auth/password.js";
 import { checkRateLimit } from "../src/security/rateLimit.js";
 import { detectDbProvider } from "../src/db/supabase.js";
+import {
+  buildAgreementTemplateText,
+  computeTaxBreakdown,
+  formatMoney,
+  getCountryConfig,
+  isValidGlobalPhone,
+  normalizeGlobalPhone,
+} from "../src/domain/regions.js";
+import { ROLE_PERMISSIONS } from "../src/domain/constants.js";
 
 describe("Backend domain & security primitives", () => {
   it("normalizes +91 and 0 Indian mobile numbers and rejects invalid ones", () => {
@@ -125,6 +134,65 @@ describe("Backend domain & security primitives", () => {
 
     process.env.DATABASE_URL = prevDb;
     process.env.SUPABASE_URL = prevSupa;
+  });
+
+  it("handles global country config, currency formatting, taxes, and international phones", () => {
+    const ae = getCountryConfig("ae");
+    expect(ae.currencyCode).toBe("AED");
+    expect(ae.taxLabel).toBe("VAT");
+    expect(ae.defaultTaxRatePercent).toBe(5);
+
+    const fallback = getCountryConfig("ZZ");
+    expect(fallback.code).toBe("IN");
+
+    expect(formatMoney(150000, "USD")).toContain("$");
+    expect(computeTaxBreakdown(100000, 18)).toEqual({
+      subtotalAmount: 100000,
+      taxRatePercent: 18,
+      taxAmount: 18000,
+      totalAmount: 118000,
+    });
+    expect(computeTaxBreakdown(-50, 99)).toEqual({
+      subtotalAmount: 0,
+      taxRatePercent: 50,
+      taxAmount: 0,
+      totalAmount: 0,
+    });
+
+    expect(isValidGlobalPhone("+971 50 123 4567", "AE")).toBe(true);
+    expect(normalizeGlobalPhone("+971 50 123 4567", "AE")).toBe("+971501234567");
+    expect(isValidGlobalPhone("12345", "US")).toBe(false);
+    expect(isValidGlobalPhone("9845012345", "IN")).toBe(true);
+    expect(isValidGlobalPhone("1234567890", "IN")).toBe(false);
+
+    const agrText = buildAgreementTemplateText({
+      countryCode: "AE",
+      currencyCode: "AED",
+      customerName: "Tariq Al Mansoor",
+      providerName: "Desert Form Architecture",
+      title: "Villa Concept & Fitout",
+      siteLocation: "Dubai Hills",
+      version: 2,
+      subtotalAmount: 200000,
+      taxLabel: "VAT",
+      taxRatePercent: 5,
+      taxAmount: 10000,
+      totalAmount: 210000,
+      scopeSummary: "Full architectural & interior design.",
+    });
+    expect(agrText).toContain("SERVICE EXECUTION AGREEMENT (v2)");
+    expect(agrText).toContain("VAT (5%)");
+    expect(agrText).toContain("does not substitute for municipal or legal notarization");
+  });
+
+  it("enforces strict RBAC hierarchy across OWNER, ADMIN, MANAGER, VIEWER", () => {
+    expect(ROLE_PERMISSIONS.VIEWER.readWorkspace).toBe(true);
+    expect(ROLE_PERMISSIONS.VIEWER.manageLeads).toBe(false);
+    expect(ROLE_PERMISSIONS.MANAGER.manageProjects).toBe(true);
+    expect(ROLE_PERMISSIONS.MANAGER.manageAgreements).toBe(false);
+    expect(ROLE_PERMISSIONS.ADMIN.manageAgreements).toBe(true);
+    expect(ROLE_PERMISSIONS.ADMIN.manageBillingOrDelete).toBe(false);
+    expect(ROLE_PERMISSIONS.OWNER.manageBillingOrDelete).toBe(true);
   });
 });
 

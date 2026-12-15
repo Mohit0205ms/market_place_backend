@@ -1,33 +1,34 @@
 import { z } from "zod";
 import {
+  ACCOUNT_TYPES,
   BRAND_LEAD_DECISIONS,
   BUDGET_RANGES,
   LEAD_STATUS_ORDER,
   MEMBER_ROLES,
   PROJECT_STAGES,
+  PROJECT_STATUSES,
   PROPERTY_TYPES,
   REPORT_REASONS,
   SITE_VISIT_TYPES,
   START_TIMINGS,
+  TASK_PRIORITIES,
+  TASK_STATUSES,
+  UPDATE_TYPES,
+  UPDATE_VISIBILITIES,
+  MILESTONE_STATUSES,
 } from "./constants.js";
+import { getCountryConfig, isValidGlobalPhone, normalizeGlobalPhone } from "./regions.js";
 
 export function normalizeIndianPhone(raw: string): string {
-  const digits = raw.replace(/\D/g, "");
-  if (digits.length === 12 && digits.startsWith("91")) {
-    return digits.slice(2);
-  }
-  if (digits.length === 11 && digits.startsWith("0")) {
-    return digits.slice(1);
-  }
-  return digits;
+  return normalizeGlobalPhone(raw, "IN");
 }
 
 export const indianPhoneSchema = z
   .string()
   .trim()
-  .transform(normalizeIndianPhone)
-  .refine((v) => /^[6-9]\d{9}$/.test(v), {
-    message: "Enter a valid 10-digit Indian mobile number.",
+  .transform((v) => normalizeGlobalPhone(v, "IN"))
+  .refine((v) => isValidGlobalPhone(v, "IN"), {
+    message: "Enter a valid mobile number (include country code for international numbers).",
   });
 
 export const mediaAttachmentSchema = z.object({
@@ -39,11 +40,13 @@ export const mediaAttachmentSchema = z.object({
 export const projectRequestSchema = z
   .object({
     categorySlug: z.string().trim().min(1, "Select a service category."),
+    countryCode: z.string().trim().min(2).max(4).default("IN"),
+    currencyCode: z.string().trim().min(3).max(4).optional(),
     citySlug: z.string().trim().min(1, "Enter your city."),
     localityText: z
       .string()
       .trim()
-      .min(2, "Enter your city & locality (e.g. Indiranagar, Bengaluru).")
+      .min(2, "Enter your city & locality.")
       .max(120, "Locality must be 120 characters or fewer."),
     siteAddress: z.string().trim().max(300).optional().or(z.literal("")),
     propertyType: z.string().trim().max(80).optional(),
@@ -82,8 +85,8 @@ export const projectRequestSchema = z
     website: z.string().max(0).optional(),
   })
   .superRefine((data, ctx) => {
-    const normalizedPhone = normalizeIndianPhone(data.customerPhone || "");
-    const hasValidPhone = /^[6-9]\d{9}$/.test(normalizedPhone);
+    const cc = (data.countryCode || "IN").toUpperCase();
+    const hasValidPhone = isValidGlobalPhone(data.customerPhone || "", cc);
     const hasEmail = Boolean(data.customerEmail && data.customerEmail.length > 0);
 
     if (data.preferredContactMethod === "EMAIL" && !hasEmail) {
@@ -98,7 +101,9 @@ export const projectRequestSchema = z
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["customerPhone"],
-        message: "Enter a valid 10-digit Indian mobile number.",
+        message: cc === "IN"
+          ? "Enter a valid 10-digit mobile number or +country code."
+          : "Enter a valid phone number (7–15 digits).",
       });
     }
 
@@ -106,7 +111,7 @@ export const projectRequestSchema = z
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["customerPhone"],
-        message: "Provide a valid 10-digit mobile number or email address.",
+        message: "Provide a valid phone number or email address.",
       });
     }
   });
@@ -129,35 +134,49 @@ export const portfolioItemInputSchema = z.object({
   clientName: z.string().trim().max(100).optional().or(z.literal("")),
 });
 
-export const providerApplicationSchema = z.object({
-  fullName: z.string().trim().min(2, "Enter founder name.").max(100),
-  email: z.string().trim().toLowerCase().email("Enter a valid founder email."),
-  password: z.string().min(8, "Password must be at least 8 characters.").max(128),
-  coFounderName: z.string().trim().max(100).optional().or(z.literal("")),
-  coFounderPhone: z.string().trim().max(20).optional().or(z.literal("")),
-  coFounderEmail: z.string().trim().toLowerCase().email("Enter a valid co-founder email.").optional().or(z.literal("")),
-  businessName: z.string().trim().min(2, "Enter your company or studio name.").max(140),
-  websiteUrl: z.string().trim().url("Enter a valid website URL (https://...)").optional().or(z.literal("")),
-  tagline: z.string().trim().min(10, "Enter a one-line capability summary (min 10 chars).").max(200),
-  overview: z.string().trim().min(30, "Describe your studio and execution process (min 30 chars).").max(2500),
-  primaryCitySlug: z.string().trim().min(1, "Select your primary city."),
-  primaryLocality: z.string().trim().min(2, "Enter your studio locality.").max(100),
-  serviceAreasLabel: z.string().trim().min(3, "Describe the zones you serve.").max(180),
-  serviceAreas: z.array(z.string().trim().min(2)).min(1, "Add at least one locality or zone."),
-  categorySlugs: z.array(z.string().trim().min(1)).min(1, "Select at least one service category."),
-  propertyTypes: z.array(z.enum(PROPERTY_TYPES)).min(1, "Select at least one property type you handle."),
-  minBudgetLakhs: z.coerce.number().int().min(1).max(500),
-  maxBudgetLakhs: z.coerce.number().int().min(1).max(2000).optional().nullable(),
-  establishedYear: z.coerce.number().int().min(1960).max(2026).optional().nullable(),
-  gstOrRegistrationRef: z.string().trim().max(40).optional().or(z.literal("")),
-  businessPhone: indianPhoneSchema,
-  portfolioItems: z.array(portfolioItemInputSchema).max(12).optional().default([]),
-  attestationAccepted: z.literal(true, {
-    errorMap: () => ({
-      message: "You must attest that business details are accurate and you hold rights to submitted photos.",
+export const providerApplicationSchema = z
+  .object({
+    accountType: z.enum(ACCOUNT_TYPES).default("BUSINESS"),
+    countryCode: z.string().trim().min(2).max(4).default("IN"),
+    currencyCode: z.string().trim().min(3).max(4).optional(),
+    fullName: z.string().trim().min(2, "Enter founder or practitioner name.").max(100),
+    email: z.string().trim().toLowerCase().email("Enter a valid primary email."),
+    password: z.string().min(8, "Password must be at least 8 characters.").max(128),
+    coFounderName: z.string().trim().max(100).optional().or(z.literal("")),
+    coFounderPhone: z.string().trim().max(24).optional().or(z.literal("")),
+    coFounderEmail: z.string().trim().toLowerCase().email("Enter a valid co-founder email.").optional().or(z.literal("")),
+    businessName: z.string().trim().min(2, "Enter your practice or business name.").max(140),
+    websiteUrl: z.string().trim().url("Enter a valid website URL (https://...)").optional().or(z.literal("")),
+    tagline: z.string().trim().min(10, "Enter a one-line capability summary (min 10 chars).").max(200),
+    overview: z.string().trim().min(30, "Describe your practice and execution process (min 30 chars).").max(2500),
+    primaryCitySlug: z.string().trim().min(1, "Select your primary city."),
+    primaryLocality: z.string().trim().min(2, "Enter your locality or neighborhood.").max(100),
+    serviceAreasLabel: z.string().trim().min(3, "Describe the zones you serve.").max(180),
+    serviceAreas: z.array(z.string().trim().min(2)).min(1, "Add at least one locality or zone."),
+    categorySlugs: z.array(z.string().trim().min(1)).min(1, "Select at least one service category."),
+    propertyTypes: z.array(z.enum(PROPERTY_TYPES)).min(1, "Select at least one property type you handle."),
+    minBudgetLakhs: z.coerce.number().int().min(1).max(10000),
+    maxBudgetLakhs: z.coerce.number().int().min(1).max(50000).optional().nullable(),
+    establishedYear: z.coerce.number().int().min(1960).max(new Date().getFullYear() + 1).optional().nullable(),
+    gstOrRegistrationRef: z.string().trim().max(60).optional().or(z.literal("")),
+    businessPhone: z.string().trim().min(7, "Enter a valid contact phone number.").max(24),
+    portfolioItems: z.array(portfolioItemInputSchema).max(12).optional().default([]),
+    attestationAccepted: z.literal(true, {
+      errorMap: () => ({
+        message: "You must attest that details are accurate and you hold rights to submitted photos.",
+      }),
     }),
-  }),
-});
+  })
+  .superRefine((data, ctx) => {
+    const cc = getCountryConfig(data.countryCode).code;
+    if (!isValidGlobalPhone(data.businessPhone, cc)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["businessPhone"],
+        message: cc === "IN" ? "Enter a valid 10-digit mobile number or +country code." : "Enter a valid phone number.",
+      });
+    }
+  });
 
 export const loginSchema = z.object({
   email: z.string().trim().toLowerCase().email("Enter a valid email address."),
@@ -233,7 +252,10 @@ export const siteVisitSchema = z.object({
 
 export const estimateCreateSchema = z.object({
   title: z.string().trim().min(3, "Enter estimate title.").max(140),
-  amountInr: z.coerce.number().int().min(1000, "Enter valid estimate amount in INR."),
+  currencyCode: z.string().trim().min(3).max(4).optional(),
+  amountInr: z.coerce.number().int().min(100, "Enter valid estimate subtotal or total amount."),
+  taxRatePercent: z.coerce.number().min(0).max(50).optional().default(0),
+  taxLabel: z.string().trim().max(24).optional(),
   summary: z.string().trim().min(10, "Enter scope summary for this estimate.").max(2000),
   lineItems: z
     .array(
@@ -251,7 +273,7 @@ export const estimateCreateSchema = z.object({
 
 export const clientEstimateActionSchema = z.object({
   action: z.enum(["APPROVE", "REVISION", "REJECT"]),
-  token: z.string().trim().min(8),
+  token: z.string().trim().optional(),
   clientSignName: z.string().trim().max(100).optional(),
   revisionReason: z.string().trim().max(800).optional(),
 });
@@ -276,5 +298,164 @@ export const subscriptionUpdateSchema = z.object({
 export const resolveReportSchema = z.object({
   status: z.enum(["INVESTIGATING", "RESOLVED", "DISMISSED"]),
   resolutionNote: z.string().trim().min(5, "Add a resolution note.").max(800),
+});
+
+export const customerRegisterSchema = z
+  .object({
+    fullName: z.string().trim().min(2, "Enter your full name.").max(100),
+    email: z.string().trim().toLowerCase().email("Enter a valid email address."),
+    password: z.string().min(8, "Password must be at least 8 characters.").max(128),
+    phone: z.string().trim().max(24).optional().or(z.literal("")),
+    countryCode: z.string().trim().min(2).max(4).default("IN"),
+  })
+  .superRefine((data, ctx) => {
+    if (data.phone && data.phone.trim().length > 0 && !isValidGlobalPhone(data.phone, data.countryCode)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["phone"],
+        message: "Enter a valid phone number.",
+      });
+    }
+  });
+
+export const acceptInviteSchema = z.object({
+  token: z.string().trim().min(12),
+  fullName: z.string().trim().min(2).max(100).optional(),
+  password: z.string().min(8, "Password must be at least 8 characters.").max(128),
+});
+
+export const leadAssignMemberSchema = z.object({
+  memberId: z.string().trim().nullable(),
+});
+
+export const agreementCreateSchema = z.object({
+  estimateId: z.string().trim().optional(),
+  title: z.string().trim().min(3, "Enter agreement title.").max(160),
+  customTerms: z.string().trim().max(4000).optional().or(z.literal("")),
+  termsText: z.string().trim().max(6000).optional().or(z.literal("")),
+  taxRatePercent: z.coerce.number().min(0).max(50).optional(),
+  signatureProvider: z
+    .enum(["GHARSETU_AUDIT_CONSENT", "DIGISIGNER", "DOCUSIGN", "AADHAAR_ESIGN"])
+    .default("GHARSETU_AUDIT_CONSENT"),
+  brandSignName: z.string().trim().min(2, "Enter signatory name.").max(100),
+  sendForReview: z.boolean().default(true),
+});
+
+export const clientAgreementActionSchema = z.object({
+  action: z.enum(["SIGN", "REQUEST_CHANGES"]),
+  token: z.string().trim().optional(),
+  clientSignName: z.string().trim().max(100).optional(),
+  feedback: z.string().trim().max(1000).optional(),
+});
+
+export const changeOrderCreateSchema = z.object({
+  title: z.string().trim().min(3).max(140),
+  description: z.string().trim().min(10).max(2000),
+  amountDelta: z.coerce.number().int().min(-100000000).max(100000000),
+  timelineDeltaDays: z.coerce.number().int().min(-365).max(730).default(0),
+  brandSignName: z.string().trim().min(2).max(100),
+});
+
+export const clientChangeOrderActionSchema = z.object({
+  action: z.enum(["APPROVE", "REJECT"]),
+  token: z.string().trim().optional(),
+  clientSignName: z.string().trim().max(100).optional(),
+  feedback: z.string().trim().max(800).optional(),
+});
+
+export const milestoneCreateSchema = z.object({
+  title: z.string().trim().min(3).max(140),
+  description: z.string().trim().max(1000).optional().or(z.literal("")),
+  dueDate: z.string().trim().optional().or(z.literal("")),
+  amount: z.coerce.number().int().min(0).default(0),
+});
+
+export const milestoneUpdateSchema = z.object({
+  status: z.enum(MILESTONE_STATUSES),
+  deliverableUrl: z.string().trim().max(500).optional().or(z.literal("")),
+});
+
+export const clientMilestoneReviewSchema = z.object({
+  action: z.enum(["APPROVE", "REQUEST_CHANGES"]),
+  token: z.string().trim().optional(),
+  note: z.string().trim().max(800).optional(),
+});
+
+export const taskCreateSchema = z.object({
+  title: z.string().trim().min(2).max(160),
+  description: z.string().trim().max(1000).optional().or(z.literal("")),
+  milestoneId: z.string().trim().optional().nullable(),
+  assignedMemberId: z.string().trim().optional().nullable(),
+  priority: z.enum(TASK_PRIORITIES).default("MEDIUM"),
+  dueDate: z.string().trim().optional().or(z.literal("")),
+});
+
+export const taskUpdateSchema = z.object({
+  status: z.enum(TASK_STATUSES).optional(),
+  priority: z.enum(TASK_PRIORITIES).optional(),
+  assignedMemberId: z.string().trim().optional().nullable(),
+});
+
+export const projectUpdateCreateSchema = z.object({
+  updateType: z.enum(UPDATE_TYPES).default("PROGRESS"),
+  visibility: z.enum(UPDATE_VISIBILITIES).default("SHARED_WITH_CLIENT"),
+  title: z.string().trim().min(3).max(140),
+  notes: z.string().trim().min(5).max(3000),
+  attachments: z.array(mediaAttachmentSchema).max(10).optional().default([]),
+  snagStatus: z.enum(["OPEN", "RESOLVED"]).optional(),
+});
+
+export const snagToggleSchema = z.object({
+  snagStatus: z.enum(["OPEN", "RESOLVED"]),
+});
+
+export const projectStatusUpdateSchema = z.object({
+  status: z.enum(PROJECT_STATUSES),
+  targetEndDate: z.string().trim().optional().or(z.literal("")),
+});
+
+export const projectHandoverSchema = z.object({
+  handoverNotes: z.string().trim().min(10).max(3000),
+  handoverCertUrl: z.string().trim().max(500).optional().or(z.literal("")),
+});
+
+export const clientHandoverConfirmSchema = z.object({
+  token: z.string().trim().optional(),
+  confirm: z.literal(true),
+});
+
+export const projectReviewCreateSchema = z.object({
+  token: z.string().trim().optional(),
+  overallRating: z.coerce.number().int().min(1).max(5),
+  qualityRating: z.coerce.number().int().min(1).max(5),
+  timelinessRating: z.coerce.number().int().min(1).max(5),
+  communicationRating: z.coerce.number().int().min(1).max(5),
+  comment: z.string().trim().min(10, "Share at least 10 characters about your experience.").max(1500),
+});
+
+export const reviewReplySchema = z.object({
+  reply: z.string().trim().min(3).max(1000),
+});
+
+export const adminCategorySchema = z.object({
+  slug: z.string().trim().min(2).max(64).regex(/^[a-z0-9-]+$/, "Slug must be lowercase alphanumeric with hyphens."),
+  name: z.string().trim().min(2).max(100),
+  shortDescription: z.string().trim().min(10).max(300),
+  ctaLabel: z.string().trim().min(2).max(60).default("Find specialists"),
+  imageUrl: z.string().trim().min(1).max(300).default("/images/cat-interiors.jpg"),
+  imageAlt: z.string().trim().min(2).max(180).default("Service category showcase"),
+  displayOrder: z.coerce.number().int().min(0).max(1000).default(10),
+  isActive: z.boolean().default(true),
+});
+
+export const adminCitySchema = z.object({
+  slug: z.string().trim().min(2).max(64).regex(/^[a-z0-9-]+$/, "Slug must be lowercase alphanumeric with hyphens."),
+  name: z.string().trim().min(2).max(80),
+  state: z.string().trim().min(2).max(80),
+  countryCode: z.string().trim().min(2).max(4).default("IN"),
+  currencyCode: z.string().trim().min(3).max(4).default("INR"),
+  localities: z.array(z.string().trim().min(1)).min(1),
+  isLaunchActive: z.boolean().default(true),
+  displayOrder: z.coerce.number().int().min(0).max(1000).default(10),
 });
 

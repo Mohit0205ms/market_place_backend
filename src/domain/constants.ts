@@ -42,12 +42,92 @@ export const BRAND_LEAD_DECISIONS = [
 
 export type BrandLeadDecision = (typeof BRAND_LEAD_DECISIONS)[number];
 
+export const ACCOUNT_TYPES = ["BUSINESS", "INDIVIDUAL"] as const;
+export type AccountTypeKey = (typeof ACCOUNT_TYPES)[number];
+
 export const MEMBER_ROLES = [
   "OWNER",
   "ADMIN",
   "MANAGER",
   "VIEWER",
 ] as const;
+export type MemberRoleKey = (typeof MEMBER_ROLES)[number];
+
+export const ROLE_PERMISSIONS: Record<
+  MemberRoleKey,
+  {
+    readWorkspace: boolean;
+    manageLeads: boolean;
+    manageProjects: boolean;
+    sendEstimates: boolean;
+    manageAgreements: boolean;
+    managePortfolio: boolean;
+    manageMembers: boolean;
+    manageProfile: boolean;
+    manageBillingOrDelete: boolean;
+  }
+> = {
+  VIEWER: {
+    readWorkspace: true,
+    manageLeads: false,
+    manageProjects: false,
+    sendEstimates: false,
+    manageAgreements: false,
+    managePortfolio: false,
+    manageMembers: false,
+    manageProfile: false,
+    manageBillingOrDelete: false,
+  },
+  MANAGER: {
+    readWorkspace: true,
+    manageLeads: true,
+    manageProjects: true,
+    sendEstimates: true,
+    manageAgreements: false,
+    managePortfolio: false,
+    manageMembers: false,
+    manageProfile: false,
+    manageBillingOrDelete: false,
+  },
+  ADMIN: {
+    readWorkspace: true,
+    manageLeads: true,
+    manageProjects: true,
+    sendEstimates: true,
+    manageAgreements: true,
+    managePortfolio: true,
+    manageMembers: true,
+    manageProfile: true,
+    manageBillingOrDelete: false,
+  },
+  OWNER: {
+    readWorkspace: true,
+    manageLeads: true,
+    manageProjects: true,
+    sendEstimates: true,
+    manageAgreements: true,
+    managePortfolio: true,
+    manageMembers: true,
+    manageProfile: true,
+    manageBillingOrDelete: true,
+  },
+};
+
+export const PROJECT_STATUSES = ["ACTIVE", "ON_HOLD", "HANDOVER_PENDING", "COMPLETED"] as const;
+export const MILESTONE_STATUSES = ["PENDING", "IN_PROGRESS", "READY_FOR_REVIEW", "APPROVED"] as const;
+export const TASK_STATUSES = ["TODO", "IN_PROGRESS", "BLOCKED", "DONE"] as const;
+export const TASK_PRIORITIES = ["LOW", "MEDIUM", "HIGH"] as const;
+export const UPDATE_TYPES = ["PROGRESS", "SITE_LOG", "SNAG", "HANDOVER_PACK"] as const;
+export const UPDATE_VISIBILITIES = ["SHARED_WITH_CLIENT", "INTERNAL_ONLY"] as const;
+export const AGREEMENT_STATUSES = [
+  "DRAFT",
+  "SENT_FOR_REVIEW",
+  "CHANGES_REQUESTED",
+  "ACTIVE_SIGNED",
+  "SUPERSEDED",
+  "COMPLETED",
+] as const;
+export const CHANGE_ORDER_STATUSES = ["SENT", "APPROVED", "REJECTED"] as const;
 
 export const SITE_VISIT_TYPES = [
   "ONLINE_VIDEO",
