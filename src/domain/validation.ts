@@ -3,10 +3,15 @@ import {
   ACCOUNT_TYPES,
   BRAND_LEAD_DECISIONS,
   BUDGET_RANGES,
+  BUDGET_CATEGORIES,
+  CRM_LEAD_STAGES,
+  DMS_CATEGORIES,
+  DMS_VISIBILITIES,
   LEAD_STATUS_ORDER,
   MEMBER_ROLES,
   PROJECT_STAGES,
   PROJECT_STATUSES,
+  PROJECT_VERTICALS,
   PROPERTY_TYPES,
   REPORT_REASONS,
   SITE_VISIT_TYPES,
@@ -386,6 +391,13 @@ export const taskCreateSchema = z.object({
   description: z.string().trim().max(1000).optional().or(z.literal("")),
   milestoneId: z.string().trim().optional().nullable(),
   assignedMemberId: z.string().trim().optional().nullable(),
+  dependsOnTaskId: z.string().trim().optional().nullable(),
+  stageName: z.string().trim().max(80).optional().nullable(),
+  checklist: z
+    .array(z.object({ id: z.string().trim().min(1), text: z.string().trim().min(1).max(200), done: z.boolean().default(false) }))
+    .max(30)
+    .optional()
+    .default([]),
   priority: z.enum(TASK_PRIORITIES).default("MEDIUM"),
   dueDate: z.string().trim().optional().or(z.literal("")),
 });
@@ -394,6 +406,12 @@ export const taskUpdateSchema = z.object({
   status: z.enum(TASK_STATUSES).optional(),
   priority: z.enum(TASK_PRIORITIES).optional(),
   assignedMemberId: z.string().trim().optional().nullable(),
+  dependsOnTaskId: z.string().trim().optional().nullable(),
+  stageName: z.string().trim().max(80).optional().nullable(),
+  checklist: z
+    .array(z.object({ id: z.string().trim().min(1), text: z.string().trim().min(1).max(200), done: z.boolean() }))
+    .max(30)
+    .optional(),
 });
 
 export const projectUpdateCreateSchema = z.object({
@@ -457,5 +475,219 @@ export const adminCitySchema = z.object({
   localities: z.array(z.string().trim().min(1)).min(1),
   isLaunchActive: z.boolean().default(true),
   displayOrder: z.coerce.number().int().min(0).max(1000).default(10),
+});
+
+// --- Constructor Business & Project Operating System Schemas ---
+
+export const customerCreateSchema = z.object({
+  customerType: z.enum(["INDIVIDUAL", "BUSINESS"]).default("INDIVIDUAL"),
+  name: z.string().trim().min(2, "Enter customer name.").max(120),
+  email: z.string().trim().toLowerCase().email("Enter valid email.").optional().or(z.literal("")),
+  phone: z.string().trim().max(24).optional().or(z.literal("")),
+  companyName: z.string().trim().max(140).optional().or(z.literal("")),
+  taxRef: z.string().trim().max(40).optional().or(z.literal("")),
+  billingAddress: z.string().trim().max(300).optional().or(z.literal("")),
+  city: z.string().trim().max(80).optional().or(z.literal("")),
+  notes: z.string().trim().max(1500).optional().or(z.literal("")),
+});
+
+export const customerContactSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  designation: z.string().trim().max(80).optional().or(z.literal("")),
+  email: z.string().trim().toLowerCase().email().optional().or(z.literal("")),
+  phone: z.string().trim().max(24).optional().or(z.literal("")),
+  isPrimary: z.boolean().default(false),
+});
+
+export const crmLeadCreateSchema = z.object({
+  customerId: z.string().trim().optional().nullable(),
+  ownerMemberId: z.string().trim().optional().nullable(),
+  source: z.enum(["MANUAL", "REFERRAL", "WEBSITE", "PHONE"]).default("MANUAL"),
+  contactName: z.string().trim().min(2, "Enter lead contact name.").max(120),
+  contactPhone: z.string().trim().max(24).optional().or(z.literal("")),
+  contactEmail: z.string().trim().toLowerCase().email().optional().or(z.literal("")),
+  location: z.string().trim().min(2, "Enter project location.").max(140),
+  siteAddress: z.string().trim().max(300).optional().or(z.literal("")),
+  projectType: z.enum(PROJECT_VERTICALS).default("CONSTRUCTION"),
+  scopeSummary: z.string().trim().min(5, "Enter project scope summary.").max(2500),
+  budgetLabel: z.string().trim().max(80).optional().or(z.literal("")),
+  expectedTimeline: z.string().trim().max(80).optional().or(z.literal("")),
+});
+
+export const crmLeadUpdateSchema = z.object({
+  stage: z.enum(CRM_LEAD_STAGES).optional(),
+  ownerMemberId: z.string().trim().optional().nullable(),
+  quotationAmount: z.coerce.number().int().min(0).optional().nullable(),
+  quotationNotes: z.string().trim().max(1500).optional().or(z.literal("")),
+  noteText: z.string().trim().max(1000).optional(),
+  reminderDate: z.string().trim().max(40).optional(),
+});
+
+export const crmLeadConvertSchema = z.object({
+  templateId: z.string().trim().optional().nullable(),
+  projectTitle: z.string().trim().min(3).max(160),
+  contractValue: z.coerce.number().int().min(0).default(0),
+  ownerMemberId: z.string().trim().optional().nullable(),
+  targetEndDate: z.string().trim().optional().or(z.literal("")),
+});
+
+export const projectTemplateCreateSchema = z.object({
+  name: z.string().trim().min(3).max(120),
+  vertical: z.enum(PROJECT_VERTICALS).default("CONSTRUCTION"),
+  description: z.string().trim().min(5).max(800),
+  stages: z.array(z.string().trim().min(2).max(80)).min(2).max(15),
+  enabledModules: z
+    .array(z.enum(["tasks", "milestones", "dms", "site_logs", "inspections", "financials", "client_portal"]))
+    .min(1),
+  defaultMilestones: z
+    .array(z.object({ title: z.string().trim().min(2), description: z.string().trim().optional().default("") }))
+    .max(20)
+    .optional()
+    .default([]),
+  defaultTasks: z
+    .array(
+      z.object({
+        title: z.string().trim().min(2),
+        stageName: z.string().trim().optional().default(""),
+        priority: z.enum(TASK_PRIORITIES).default("MEDIUM"),
+      })
+    )
+    .max(30)
+    .optional()
+    .default([]),
+  docCategories: z.array(z.enum(DMS_CATEGORIES)).min(1).optional().default([...DMS_CATEGORIES]),
+});
+
+export const standaloneProjectCreateSchema = z.object({
+  title: z.string().trim().min(3, "Enter project title.").max(160),
+  customerId: z.string().trim().optional().nullable(),
+  templateId: z.string().trim().optional().nullable(),
+  ownerMemberId: z.string().trim().optional().nullable(),
+  vertical: z.enum(PROJECT_VERTICALS).default("CONSTRUCTION"),
+  locationText: z.string().trim().max(160).optional().or(z.literal("")),
+  description: z.string().trim().max(2500).optional().or(z.literal("")),
+  contractValue: z.coerce.number().int().min(0).default(0),
+  targetEndDate: z.string().trim().optional().or(z.literal("")),
+});
+
+export const projectLifecycleUpdateSchema = z.object({
+  currentStage: z.string().trim().min(2).max(80).optional(),
+  status: z.enum(PROJECT_STATUSES).optional(),
+  ownerMemberId: z.string().trim().optional().nullable(),
+  isArchived: z.boolean().optional(),
+  closureExceptionsNote: z.string().trim().max(1000).optional(),
+  targetEndDate: z.string().trim().optional().or(z.literal("")),
+});
+
+export const dmsFolderSchema = z.object({
+  projectId: z.string().trim().optional().nullable(),
+  parentId: z.string().trim().optional().nullable(),
+  name: z.string().trim().min(1, "Enter folder name.").max(100),
+});
+
+export const dmsFolderUpdateSchema = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+  parentId: z.string().trim().optional().nullable(),
+  isArchived: z.boolean().optional(),
+});
+
+export const dmsDocumentCreateSchema = z.object({
+  projectId: z.string().trim().optional().nullable(),
+  folderId: z.string().trim().optional().nullable(),
+  documentNumber: z.string().trim().min(2).max(40).optional(),
+  title: z.string().trim().min(2, "Enter document title.").max(160),
+  category: z.enum(DMS_CATEGORIES).default("CONSTRUCTION"),
+  discipline: z.string().trim().max(60).optional().or(z.literal("")),
+  locationArea: z.string().trim().max(100).optional().or(z.literal("")),
+  visibility: z.enum(DMS_VISIBILITIES).default("INTERNAL_ONLY"),
+  revisionNote: z.string().trim().max(500).optional().or(z.literal("")),
+  tags: z.array(z.string().trim().min(1).max(40)).max(10).optional().default([]),
+});
+
+export const dmsDocumentUpdateSchema = z.object({
+  title: z.string().trim().min(2).max(160).optional(),
+  folderId: z.string().trim().optional().nullable(),
+  category: z.enum(DMS_CATEGORIES).optional(),
+  discipline: z.string().trim().max(60).optional().nullable(),
+  locationArea: z.string().trim().max(100).optional().nullable(),
+  visibility: z.enum(DMS_VISIBILITIES).optional(),
+  isArchived: z.boolean().optional(),
+});
+
+export const dmsApprovalRequestSchema = z.object({
+  versionId: z.string().trim().min(1),
+  workflowMode: z.enum(["SEQUENTIAL", "PARALLEL"]).default("SEQUENTIAL"),
+  dueDate: z.string().trim().optional().or(z.literal("")),
+  approvers: z
+    .array(
+      z.object({
+        memberId: z.string().trim().optional().nullable(),
+        name: z.string().trim().min(2).max(100),
+      })
+    )
+    .min(1, "Select at least one approver.")
+    .max(10),
+});
+
+export const dmsApprovalActionSchema = z.object({
+  stepId: z.string().trim().optional(),
+  decision: z.enum(["APPROVED", "REJECTED", "CHANGES_REQUESTED"]),
+  comment: z.string().trim().max(1000).optional().default(""),
+});
+
+export const dmsShareCreateSchema = z.object({
+  versionId: z.string().trim().optional().nullable(),
+  recipientEmail: z.string().trim().email().optional().or(z.literal("")),
+  allowDownload: z.boolean().default(true),
+  expiresInHours: z.coerce.number().int().min(1).max(24 * 180).optional().default(72),
+});
+
+export const siteInspectionCreateSchema = z.object({
+  title: z.string().trim().min(3).max(140),
+  templateName: z.string().trim().min(2).max(100).default("General Site QC"),
+  locationArea: z.string().trim().max(120).optional().or(z.literal("")),
+  status: z.enum(["OPEN", "PASSED", "FAILED_ACTION_REQUIRED"]).default("OPEN"),
+  checklist: z
+    .array(
+      z.object({
+        item: z.string().trim().min(2).max(240),
+        status: z.enum(["PASS", "FAIL", "NA"]).default("NA"),
+        note: z.string().trim().max(300).optional().default(""),
+      })
+    )
+    .min(1)
+    .max(40),
+  findings: z.string().trim().max(1500).optional().or(z.literal("")),
+  correctiveAction: z.string().trim().max(1500).optional().or(z.literal("")),
+  linkedDocumentId: z.string().trim().optional().nullable(),
+});
+
+export const budgetItemCreateSchema = z.object({
+  costCode: z.string().trim().min(2).max(32),
+  category: z.enum(BUDGET_CATEGORIES).default("CIVIL_STRUCTURAL"),
+  title: z.string().trim().min(2).max(140),
+  estimatedAmount: z.coerce.number().int().min(0),
+  committedAmount: z.coerce.number().int().min(0).default(0),
+});
+
+export const expenseCreateSchema = z.object({
+  budgetItemId: z.string().trim().optional().nullable(),
+  category: z.enum(BUDGET_CATEGORIES).default("CIVIL_STRUCTURAL"),
+  vendorName: z.string().trim().max(140).optional().or(z.literal("")),
+  title: z.string().trim().min(2).max(160),
+  amount: z.coerce.number().int().min(1, "Expense amount must be positive."),
+  expenseDate: z.string().trim().optional().or(z.literal("")),
+  linkedDocumentId: z.string().trim().optional().nullable(),
+  notes: z.string().trim().max(1000).optional().or(z.literal("")),
+});
+
+export const paymentCreateSchema = z.object({
+  title: z.string().trim().min(2).max(140),
+  type: z.enum(["INVOICE", "RECEIPT"]).default("INVOICE"),
+  amount: z.coerce.number().int().min(1),
+  status: z.enum(["SCHEDULED", "INVOICED", "RECEIVED"]).default("SCHEDULED"),
+  dueDate: z.string().trim().optional().or(z.literal("")),
+  referenceNo: z.string().trim().max(80).optional().or(z.literal("")),
+  clientVisible: z.boolean().default(true),
 });
 

@@ -107,13 +107,16 @@ export async function searchProviders(params: SearchProvidersParams): Promise<{
           status: { in: [SubscriptionStatus.PILOT_ACTIVE, SubscriptionStatus.ACTIVE] },
         },
       },
-      ...(params.categorySlugs && params.categorySlugs.length > 0
-        ? {
-            categories: {
-              some: { category: { slug: { in: params.categorySlugs } } },
-            },
-          }
-        : {}),
+      categories: {
+        some: {
+          category: {
+            isActive: true,
+            ...(params.categorySlugs && params.categorySlugs.length > 0
+              ? { slug: { in: params.categorySlugs } }
+              : {}),
+          },
+        },
+      },
     },
     select: {
       id: true,
@@ -134,6 +137,7 @@ export async function searchProviders(params: SearchProvidersParams): Promise<{
       reviewsCount: true,
       profileCompletenessScore: true,
       categories: {
+        where: { category: { isActive: true } },
         select: { category: { select: { slug: true, name: true } } },
       },
       portfolioItems: {

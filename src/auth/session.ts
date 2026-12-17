@@ -46,10 +46,14 @@ export async function createSessionForUser(
     data: { userId, tokenHash, expiresAt, userAgent, ipHash },
   });
 
+  const forwardedProto = request.headers["x-forwarded-proto"];
+  const protoStr = Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto;
+  const isHttps = request.protocol === "https" || protoStr?.split(",")[0]?.trim() === "https";
+
   reply.setCookie(SESSION_COOKIE_NAME, rawToken, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: isHttps,
     path: "/",
     expires: expiresAt,
   });

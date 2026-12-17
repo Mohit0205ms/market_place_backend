@@ -353,15 +353,27 @@ CREATE TABLE "ProjectAgreement" (
 CREATE TABLE "Project" (
     "id" TEXT NOT NULL,
     "projectCode" TEXT NOT NULL,
-    "assignmentId" TEXT NOT NULL,
+    "assignmentId" TEXT,
     "providerId" TEXT NOT NULL,
     "customerUserId" TEXT,
+    "customerId" TEXT,
+    "ownerMemberId" TEXT,
+    "templateId" TEXT,
+    "templateSnapshotJson" JSONB NOT NULL DEFAULT '{}',
+    "vertical" TEXT NOT NULL DEFAULT 'CONSTRUCTION',
+    "currentStage" TEXT NOT NULL DEFAULT 'Site Execution',
+    "locationText" TEXT,
+    "description" TEXT,
     "activeAgreementId" TEXT,
     "title" TEXT NOT NULL,
     "countryCode" TEXT NOT NULL DEFAULT 'IN',
     "currencyCode" TEXT NOT NULL DEFAULT 'INR',
-    "contractValue" INTEGER NOT NULL,
+    "contractValue" INTEGER NOT NULL DEFAULT 0,
     "status" TEXT NOT NULL DEFAULT 'ACTIVE',
+    "clientAccessTokenHash" TEXT,
+    "clientRevokedAt" TIMESTAMP(3),
+    "isArchived" BOOLEAN NOT NULL DEFAULT false,
+    "closureExceptionsNote" TEXT,
     "startDate" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "targetEndDate" TIMESTAMP(3),
     "handoverRequestedAt" TIMESTAMP(3),
@@ -422,15 +434,295 @@ CREATE TABLE "ProjectTask" (
     "projectId" TEXT NOT NULL,
     "milestoneId" TEXT,
     "assignedMemberId" TEXT,
+    "dependsOnTaskId" TEXT,
+    "stageName" TEXT,
     "title" TEXT NOT NULL,
     "description" TEXT,
     "priority" TEXT NOT NULL DEFAULT 'MEDIUM',
     "status" TEXT NOT NULL DEFAULT 'TODO',
+    "checklistJson" JSONB NOT NULL DEFAULT '[]',
     "dueDate" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "ProjectTask_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "CustomerRecord" (
+    "id" TEXT NOT NULL,
+    "providerId" TEXT NOT NULL,
+    "customerType" TEXT NOT NULL DEFAULT 'INDIVIDUAL',
+    "name" TEXT NOT NULL,
+    "email" TEXT,
+    "phone" TEXT,
+    "companyName" TEXT,
+    "taxRef" TEXT,
+    "billingAddress" TEXT,
+    "city" TEXT,
+    "notes" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "CustomerRecord_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "CustomerContact" (
+    "id" TEXT NOT NULL,
+    "customerId" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "designation" TEXT,
+    "email" TEXT,
+    "phone" TEXT,
+    "isPrimary" BOOLEAN NOT NULL DEFAULT false,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "CustomerContact_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "CrmLead" (
+    "id" TEXT NOT NULL,
+    "providerId" TEXT NOT NULL,
+    "customerId" TEXT,
+    "ownerMemberId" TEXT,
+    "leadCode" TEXT NOT NULL,
+    "source" TEXT NOT NULL DEFAULT 'MANUAL',
+    "contactName" TEXT NOT NULL,
+    "contactPhone" TEXT,
+    "contactEmail" TEXT,
+    "location" TEXT NOT NULL,
+    "siteAddress" TEXT,
+    "projectType" TEXT NOT NULL DEFAULT 'CONSTRUCTION',
+    "scopeSummary" TEXT NOT NULL,
+    "budgetLabel" TEXT,
+    "expectedTimeline" TEXT,
+    "stage" TEXT NOT NULL DEFAULT 'NEW',
+    "quotationAmount" INTEGER,
+    "quotationNotes" TEXT,
+    "notesJson" JSONB NOT NULL DEFAULT '[]',
+    "convertedProjectId" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "CrmLead_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "ProjectTemplate" (
+    "id" TEXT NOT NULL,
+    "providerId" TEXT,
+    "slug" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "vertical" TEXT NOT NULL DEFAULT 'CONSTRUCTION',
+    "description" TEXT NOT NULL,
+    "stagesJson" JSONB NOT NULL DEFAULT '[]',
+    "enabledModulesJson" JSONB NOT NULL DEFAULT '[]',
+    "defaultMilestonesJson" JSONB NOT NULL DEFAULT '[]',
+    "defaultTasksJson" JSONB NOT NULL DEFAULT '[]',
+    "docCategoriesJson" JSONB NOT NULL DEFAULT '[]',
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "ProjectTemplate_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "DmsFolder" (
+    "id" TEXT NOT NULL,
+    "providerId" TEXT NOT NULL,
+    "projectId" TEXT,
+    "parentId" TEXT,
+    "name" TEXT NOT NULL,
+    "isArchived" BOOLEAN NOT NULL DEFAULT false,
+    "createdByUserId" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "DmsFolder_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "DmsDocument" (
+    "id" TEXT NOT NULL,
+    "providerId" TEXT NOT NULL,
+    "projectId" TEXT,
+    "folderId" TEXT,
+    "documentNumber" TEXT NOT NULL,
+    "title" TEXT NOT NULL,
+    "category" TEXT NOT NULL DEFAULT 'CONSTRUCTION',
+    "discipline" TEXT,
+    "locationArea" TEXT,
+    "visibility" TEXT NOT NULL DEFAULT 'INTERNAL_ONLY',
+    "status" TEXT NOT NULL DEFAULT 'DRAFT',
+    "currentVersionId" TEXT,
+    "tags" TEXT[],
+    "isArchived" BOOLEAN NOT NULL DEFAULT false,
+    "createdByUserId" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "DmsDocument_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "DmsDocumentVersion" (
+    "id" TEXT NOT NULL,
+    "documentId" TEXT NOT NULL,
+    "versionNumber" INTEGER NOT NULL DEFAULT 1,
+    "versionLabel" TEXT NOT NULL DEFAULT 'R01',
+    "storageKey" TEXT NOT NULL,
+    "originalFilename" TEXT NOT NULL,
+    "mimeType" TEXT NOT NULL,
+    "byteSize" INTEGER NOT NULL,
+    "checksum" TEXT NOT NULL,
+    "revisionNote" TEXT,
+    "uploadedByUserId" TEXT,
+    "uploadedByName" TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "DmsDocumentVersion_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "DmsApprovalRequest" (
+    "id" TEXT NOT NULL,
+    "documentId" TEXT NOT NULL,
+    "versionId" TEXT NOT NULL,
+    "requesterUserId" TEXT,
+    "requesterName" TEXT NOT NULL,
+    "workflowMode" TEXT NOT NULL DEFAULT 'SEQUENTIAL',
+    "status" TEXT NOT NULL DEFAULT 'PENDING',
+    "dueDate" TIMESTAMP(3),
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "DmsApprovalRequest_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "DmsApprovalStep" (
+    "id" TEXT NOT NULL,
+    "approvalRequestId" TEXT NOT NULL,
+    "sequenceOrder" INTEGER NOT NULL DEFAULT 1,
+    "approverMemberId" TEXT,
+    "approverName" TEXT NOT NULL,
+    "decision" TEXT NOT NULL DEFAULT 'PENDING',
+    "comment" TEXT,
+    "actedAt" TIMESTAMP(3),
+    "actedByUserId" TEXT,
+
+    CONSTRAINT "DmsApprovalStep_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "DmsDocumentShare" (
+    "id" TEXT NOT NULL,
+    "documentId" TEXT NOT NULL,
+    "versionId" TEXT,
+    "tokenHash" TEXT NOT NULL,
+    "recipientEmail" TEXT,
+    "allowDownload" BOOLEAN NOT NULL DEFAULT true,
+    "expiresAt" TIMESTAMP(3),
+    "revokedAt" TIMESTAMP(3),
+    "createdByUserId" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "DmsDocumentShare_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "DmsActivityLog" (
+    "id" TEXT NOT NULL,
+    "providerId" TEXT NOT NULL,
+    "documentId" TEXT,
+    "versionId" TEXT,
+    "actorUserId" TEXT,
+    "actorName" TEXT NOT NULL,
+    "action" TEXT NOT NULL,
+    "detailsJson" JSONB NOT NULL DEFAULT '{}',
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "DmsActivityLog_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "SiteInspection" (
+    "id" TEXT NOT NULL,
+    "projectId" TEXT NOT NULL,
+    "providerId" TEXT NOT NULL,
+    "title" TEXT NOT NULL,
+    "templateName" TEXT NOT NULL DEFAULT 'General Site QC',
+    "locationArea" TEXT,
+    "inspectorName" TEXT NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'OPEN',
+    "checklistJson" JSONB NOT NULL DEFAULT '[]',
+    "findings" TEXT,
+    "correctiveAction" TEXT,
+    "linkedDocumentId" TEXT,
+    "inspectedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "SiteInspection_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "ProjectBudgetItem" (
+    "id" TEXT NOT NULL,
+    "projectId" TEXT NOT NULL,
+    "providerId" TEXT NOT NULL,
+    "costCode" TEXT NOT NULL,
+    "category" TEXT NOT NULL DEFAULT 'CIVIL_STRUCTURAL',
+    "title" TEXT NOT NULL,
+    "estimatedAmount" INTEGER NOT NULL DEFAULT 0,
+    "committedAmount" INTEGER NOT NULL DEFAULT 0,
+    "isArchived" BOOLEAN NOT NULL DEFAULT false,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "ProjectBudgetItem_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "ProjectExpense" (
+    "id" TEXT NOT NULL,
+    "projectId" TEXT NOT NULL,
+    "providerId" TEXT NOT NULL,
+    "budgetItemId" TEXT,
+    "category" TEXT NOT NULL DEFAULT 'CIVIL_STRUCTURAL',
+    "vendorName" TEXT,
+    "title" TEXT NOT NULL,
+    "amount" INTEGER NOT NULL,
+    "expenseDate" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "linkedDocumentId" TEXT,
+    "notes" TEXT,
+    "isArchived" BOOLEAN NOT NULL DEFAULT false,
+    "recordedByName" TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "ProjectExpense_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "ProjectPayment" (
+    "id" TEXT NOT NULL,
+    "projectId" TEXT NOT NULL,
+    "providerId" TEXT NOT NULL,
+    "title" TEXT NOT NULL,
+    "type" TEXT NOT NULL DEFAULT 'INVOICE',
+    "amount" INTEGER NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'SCHEDULED',
+    "dueDate" TIMESTAMP(3),
+    "receivedAt" TIMESTAMP(3),
+    "referenceNo" TEXT,
+    "clientVisible" BOOLEAN NOT NULL DEFAULT true,
+    "isArchived" BOOLEAN NOT NULL DEFAULT false,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "ProjectPayment_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -699,10 +991,16 @@ CREATE UNIQUE INDEX "Project_projectCode_key" ON "Project"("projectCode");
 CREATE UNIQUE INDEX "Project_assignmentId_key" ON "Project"("assignmentId");
 
 -- CreateIndex
-CREATE INDEX "Project_providerId_status_idx" ON "Project"("providerId", "status");
+CREATE UNIQUE INDEX "Project_clientAccessTokenHash_key" ON "Project"("clientAccessTokenHash");
+
+-- CreateIndex
+CREATE INDEX "Project_providerId_status_isArchived_idx" ON "Project"("providerId", "status", "isArchived");
 
 -- CreateIndex
 CREATE INDEX "Project_customerUserId_status_idx" ON "Project"("customerUserId", "status");
+
+-- CreateIndex
+CREATE INDEX "Project_customerId_idx" ON "Project"("customerId");
 
 -- CreateIndex
 CREATE INDEX "ChangeOrder_projectId_version_idx" ON "ChangeOrder"("projectId", "version");
@@ -712,6 +1010,87 @@ CREATE INDEX "ProjectMilestone_projectId_displayOrder_idx" ON "ProjectMilestone"
 
 -- CreateIndex
 CREATE INDEX "ProjectTask_projectId_status_idx" ON "ProjectTask"("projectId", "status");
+
+-- CreateIndex
+CREATE INDEX "ProjectTask_assignedMemberId_idx" ON "ProjectTask"("assignedMemberId");
+
+-- CreateIndex
+CREATE INDEX "CustomerRecord_providerId_name_idx" ON "CustomerRecord"("providerId", "name");
+
+-- CreateIndex
+CREATE INDEX "CustomerRecord_providerId_email_idx" ON "CustomerRecord"("providerId", "email");
+
+-- CreateIndex
+CREATE INDEX "CustomerRecord_providerId_phone_idx" ON "CustomerRecord"("providerId", "phone");
+
+-- CreateIndex
+CREATE INDEX "CustomerContact_customerId_idx" ON "CustomerContact"("customerId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "CrmLead_leadCode_key" ON "CrmLead"("leadCode");
+
+-- CreateIndex
+CREATE INDEX "CrmLead_providerId_stage_createdAt_idx" ON "CrmLead"("providerId", "stage", "createdAt");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "ProjectTemplate_slug_key" ON "ProjectTemplate"("slug");
+
+-- CreateIndex
+CREATE INDEX "ProjectTemplate_vertical_isActive_idx" ON "ProjectTemplate"("vertical", "isActive");
+
+-- CreateIndex
+CREATE INDEX "ProjectTemplate_providerId_idx" ON "ProjectTemplate"("providerId");
+
+-- CreateIndex
+CREATE INDEX "DmsFolder_providerId_projectId_isArchived_idx" ON "DmsFolder"("providerId", "projectId", "isArchived");
+
+-- CreateIndex
+CREATE INDEX "DmsDocument_providerId_projectId_visibility_isArchived_idx" ON "DmsDocument"("providerId", "projectId", "visibility", "isArchived");
+
+-- CreateIndex
+CREATE INDEX "DmsDocument_providerId_category_status_idx" ON "DmsDocument"("providerId", "category", "status");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "DmsDocument_providerId_documentNumber_key" ON "DmsDocument"("providerId", "documentNumber");
+
+-- CreateIndex
+CREATE INDEX "DmsDocumentVersion_documentId_createdAt_idx" ON "DmsDocumentVersion"("documentId", "createdAt");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "DmsDocumentVersion_documentId_versionNumber_key" ON "DmsDocumentVersion"("documentId", "versionNumber");
+
+-- CreateIndex
+CREATE INDEX "DmsApprovalRequest_documentId_versionId_status_idx" ON "DmsApprovalRequest"("documentId", "versionId", "status");
+
+-- CreateIndex
+CREATE INDEX "DmsApprovalStep_approvalRequestId_sequenceOrder_idx" ON "DmsApprovalStep"("approvalRequestId", "sequenceOrder");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "DmsDocumentShare_tokenHash_key" ON "DmsDocumentShare"("tokenHash");
+
+-- CreateIndex
+CREATE INDEX "DmsDocumentShare_documentId_revokedAt_idx" ON "DmsDocumentShare"("documentId", "revokedAt");
+
+-- CreateIndex
+CREATE INDEX "DmsActivityLog_providerId_createdAt_idx" ON "DmsActivityLog"("providerId", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "DmsActivityLog_documentId_createdAt_idx" ON "DmsActivityLog"("documentId", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "SiteInspection_projectId_status_idx" ON "SiteInspection"("projectId", "status");
+
+-- CreateIndex
+CREATE INDEX "SiteInspection_providerId_idx" ON "SiteInspection"("providerId");
+
+-- CreateIndex
+CREATE INDEX "ProjectBudgetItem_projectId_isArchived_idx" ON "ProjectBudgetItem"("projectId", "isArchived");
+
+-- CreateIndex
+CREATE INDEX "ProjectExpense_projectId_isArchived_expenseDate_idx" ON "ProjectExpense"("projectId", "isArchived", "expenseDate");
+
+-- CreateIndex
+CREATE INDEX "ProjectPayment_projectId_isArchived_status_idx" ON "ProjectPayment"("projectId", "isArchived", "status");
 
 -- CreateIndex
 CREATE INDEX "ProjectUpdate_projectId_createdAt_idx" ON "ProjectUpdate"("projectId", "createdAt");
@@ -831,6 +1210,15 @@ ALTER TABLE "Project" ADD CONSTRAINT "Project_providerId_fkey" FOREIGN KEY ("pro
 ALTER TABLE "Project" ADD CONSTRAINT "Project_customerUserId_fkey" FOREIGN KEY ("customerUserId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "Project" ADD CONSTRAINT "Project_customerId_fkey" FOREIGN KEY ("customerId") REFERENCES "CustomerRecord"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "Project" ADD CONSTRAINT "Project_ownerMemberId_fkey" FOREIGN KEY ("ownerMemberId") REFERENCES "ProviderMember"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "Project" ADD CONSTRAINT "Project_templateId_fkey" FOREIGN KEY ("templateId") REFERENCES "ProjectTemplate"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "ChangeOrder" ADD CONSTRAINT "ChangeOrder_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
@@ -847,6 +1235,96 @@ ALTER TABLE "ProjectTask" ADD CONSTRAINT "ProjectTask_milestoneId_fkey" FOREIGN 
 
 -- AddForeignKey
 ALTER TABLE "ProjectTask" ADD CONSTRAINT "ProjectTask_assignedMemberId_fkey" FOREIGN KEY ("assignedMemberId") REFERENCES "ProviderMember"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ProjectTask" ADD CONSTRAINT "ProjectTask_dependsOnTaskId_fkey" FOREIGN KEY ("dependsOnTaskId") REFERENCES "ProjectTask"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "CustomerRecord" ADD CONSTRAINT "CustomerRecord_providerId_fkey" FOREIGN KEY ("providerId") REFERENCES "ProviderBusiness"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "CustomerContact" ADD CONSTRAINT "CustomerContact_customerId_fkey" FOREIGN KEY ("customerId") REFERENCES "CustomerRecord"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "CrmLead" ADD CONSTRAINT "CrmLead_providerId_fkey" FOREIGN KEY ("providerId") REFERENCES "ProviderBusiness"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "CrmLead" ADD CONSTRAINT "CrmLead_customerId_fkey" FOREIGN KEY ("customerId") REFERENCES "CustomerRecord"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "CrmLead" ADD CONSTRAINT "CrmLead_ownerMemberId_fkey" FOREIGN KEY ("ownerMemberId") REFERENCES "ProviderMember"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ProjectTemplate" ADD CONSTRAINT "ProjectTemplate_providerId_fkey" FOREIGN KEY ("providerId") REFERENCES "ProviderBusiness"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "DmsFolder" ADD CONSTRAINT "DmsFolder_providerId_fkey" FOREIGN KEY ("providerId") REFERENCES "ProviderBusiness"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "DmsFolder" ADD CONSTRAINT "DmsFolder_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "DmsFolder" ADD CONSTRAINT "DmsFolder_parentId_fkey" FOREIGN KEY ("parentId") REFERENCES "DmsFolder"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "DmsDocument" ADD CONSTRAINT "DmsDocument_providerId_fkey" FOREIGN KEY ("providerId") REFERENCES "ProviderBusiness"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "DmsDocument" ADD CONSTRAINT "DmsDocument_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "DmsDocument" ADD CONSTRAINT "DmsDocument_folderId_fkey" FOREIGN KEY ("folderId") REFERENCES "DmsFolder"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "DmsDocumentVersion" ADD CONSTRAINT "DmsDocumentVersion_documentId_fkey" FOREIGN KEY ("documentId") REFERENCES "DmsDocument"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "DmsApprovalRequest" ADD CONSTRAINT "DmsApprovalRequest_documentId_fkey" FOREIGN KEY ("documentId") REFERENCES "DmsDocument"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "DmsApprovalRequest" ADD CONSTRAINT "DmsApprovalRequest_versionId_fkey" FOREIGN KEY ("versionId") REFERENCES "DmsDocumentVersion"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "DmsApprovalStep" ADD CONSTRAINT "DmsApprovalStep_approvalRequestId_fkey" FOREIGN KEY ("approvalRequestId") REFERENCES "DmsApprovalRequest"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "DmsApprovalStep" ADD CONSTRAINT "DmsApprovalStep_approverMemberId_fkey" FOREIGN KEY ("approverMemberId") REFERENCES "ProviderMember"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "DmsDocumentShare" ADD CONSTRAINT "DmsDocumentShare_documentId_fkey" FOREIGN KEY ("documentId") REFERENCES "DmsDocument"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "DmsActivityLog" ADD CONSTRAINT "DmsActivityLog_providerId_fkey" FOREIGN KEY ("providerId") REFERENCES "ProviderBusiness"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "DmsActivityLog" ADD CONSTRAINT "DmsActivityLog_documentId_fkey" FOREIGN KEY ("documentId") REFERENCES "DmsDocument"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "SiteInspection" ADD CONSTRAINT "SiteInspection_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "SiteInspection" ADD CONSTRAINT "SiteInspection_providerId_fkey" FOREIGN KEY ("providerId") REFERENCES "ProviderBusiness"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ProjectBudgetItem" ADD CONSTRAINT "ProjectBudgetItem_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ProjectBudgetItem" ADD CONSTRAINT "ProjectBudgetItem_providerId_fkey" FOREIGN KEY ("providerId") REFERENCES "ProviderBusiness"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ProjectExpense" ADD CONSTRAINT "ProjectExpense_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ProjectExpense" ADD CONSTRAINT "ProjectExpense_providerId_fkey" FOREIGN KEY ("providerId") REFERENCES "ProviderBusiness"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ProjectExpense" ADD CONSTRAINT "ProjectExpense_budgetItemId_fkey" FOREIGN KEY ("budgetItemId") REFERENCES "ProjectBudgetItem"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ProjectPayment" ADD CONSTRAINT "ProjectPayment_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ProjectPayment" ADD CONSTRAINT "ProjectPayment_providerId_fkey" FOREIGN KEY ("providerId") REFERENCES "ProviderBusiness"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "ProjectUpdate" ADD CONSTRAINT "ProjectUpdate_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;

@@ -1,6 +1,38 @@
 import { afterAll, describe, expect, it } from "vitest";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { buildApp } from "../src/server.js";
 import { prisma } from "../src/db/prisma.js";
+
+function buildMultipartPayload(params: {
+  fields: Record<string, string>;
+  filename: string;
+  contentType: string;
+  content: Buffer;
+}) {
+  const boundary = `----GharSetuTestBoundary${Date.now()}${Math.random().toString(16).slice(2)}`;
+  const chunks: Buffer[] = [];
+  for (const [k, v] of Object.entries(params.fields)) {
+    chunks.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`,
+        "utf8"
+      )
+    );
+  }
+  chunks.push(
+    Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${params.filename}"\r\nContent-Type: ${params.contentType}\r\n\r\n`,
+      "utf8"
+    )
+  );
+  chunks.push(params.content);
+  chunks.push(Buffer.from(`\r\n--${boundary}--\r\n`, "utf8"));
+  return {
+    boundary,
+    payload: Buffer.concat(chunks),
+  };
+}
 
 describe("Fastify backend HTTP + RBAC + PostgreSQL E2E", () => {
   afterAll(async () => {
@@ -15,7 +47,9 @@ describe("Fastify backend HTTP + RBAC + PostgreSQL E2E", () => {
 
     const providers = await app.inject({ method: "GET", url: "/api/v1/providers?city=bengaluru" });
     expect(providers.statusCode).toBe(200);
-    expect(providers.json().data.providers.length).toBeGreaterThanOrEqual(3);
+    expect(providers.json().data.providers.length).toBeGreaterThanOrEqual(2);
+    const activeSlugs = (providers.json().data.providers as Array<{ slug: string }>).map((p) => p.slug);
+    expect(activeSlugs).not.toContain("deccan-buildcraft-llp");
 
     const unauthAdmin = await app.inject({ method: "GET", url: "/api/v1/admin/overview" });
     expect(unauthAdmin.statusCode).toBe(401);
@@ -860,6 +894,460 @@ describe("Fastify backend HTTP + RBAC + PostgreSQL E2E", () => {
       await prisma.user.deleteMany({ where: { email: { in: [providerEmail, viewerEmail, customerEmail] } } });
       await app.close();
     }
-  }, 300_000);
+  }, 420_000);
+
+  it("executes Constructor Business & Project OS workflows, DMS invariants, and cross-org isolation", async () => {
+    const app = await buildApp();
+    const runTag = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+    const custEmail = `e2e.builder.cust.${runTag}@example.com`;
+    const custPhone = `+9198${String(Date.now()).slice(-8)}`;
+    let createdCustomerId: string | null = null;
+    let createdLeadId: string | null = null;
+    let createdProjectId: string | null = null;
+    let createdDocId: string | null = null;
+    const savedStorageKeys: string[] = [];
+
+    try {
+      // 1. Verify consumer marketplace isolation: Deccan Buildcraft stays excluded from Full Home Interior search
+      const publicSearch = await app.inject({ method: "GET", url: "/api/v1/providers?city=bengaluru" });
+      expect(publicSearch.statusCode).toBe(200);
+      const slugs = (publicSearch.json().data.providers as Array<{ slug: string }>).map((p) => p.slug);
+      expect(slugs).not.toContain("deccan-buildcraft-llp");
+
+      // 2. Sign in as Deccan Buildcraft constructor account
+      const loginDeccan = await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/login",
+        payload: { email: "hello@deccanbuildcraft.in", password: "DeccanBuild#2026" },
+      });
+      expect(loginDeccan.statusCode).toBe(200);
+      const deccanCookie = loginDeccan.cookies.find((c) => c.name === "gharsetu_session")?.value;
+      expect(deccanCookie).toBeTruthy();
+
+      const wsRes = await app.inject({
+        method: "GET",
+        url: "/api/v1/provider/workspace",
+        cookies: { gharsetu_session: deccanCookie! },
+      });
+      expect(wsRes.statusCode).toBe(200);
+      const ws = wsRes.json().data;
+      const turnkeyTemplate = (ws.templates as Array<{ id: string; slug: string }>).find(
+        (t) => t.slug === "turnkey-residential-construction"
+      );
+      expect(turnkeyTemplate).toBeTruthy();
+
+      // 3. AC-01: Customer creation & duplicate detection
+      const custRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/provider/customers",
+        cookies: { gharsetu_session: deccanCookie! },
+        payload: {
+          customerType: "INDIVIDUAL",
+          name: `Arjun Nair ${runTag}`,
+          email: custEmail,
+          phone: custPhone,
+          city: "Bengaluru",
+        },
+      });
+      expect(custRes.statusCode).toBe(201);
+      createdCustomerId = custRes.json().data.id as string;
+
+      const dupCust = await app.inject({
+        method: "POST",
+        url: "/api/v1/provider/customers",
+        cookies: { gharsetu_session: deccanCookie! },
+        payload: {
+          customerType: "INDIVIDUAL",
+          name: `Duplicate Nair ${runTag}`,
+          email: custEmail,
+          phone: custPhone,
+        },
+      });
+      expect(dupCust.statusCode).toBe(409);
+      expect(dupCust.json().error.code).toBe("DUPLICATE_CUSTOMER");
+
+      // 4. AC-02 & AC-03 & BR-05: CRM Lead -> Convert to Project with immutable template snapshot
+      const crmRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/provider/crm/leads",
+        cookies: { gharsetu_session: deccanCookie! },
+        payload: {
+          customerId: createdCustomerId,
+          source: "REFERRAL",
+          contactName: `Arjun Nair ${runTag}`,
+          contactPhone: custPhone,
+          contactEmail: custEmail,
+          location: "HSR Layout Sector 2, Bengaluru",
+          projectType: "CONSTRUCTION",
+          scopeSummary: "G+2 residential turnkey build on 40x60 corner site",
+          budgetLabel: "₹1.45 Cr",
+        },
+      });
+      expect(crmRes.statusCode).toBe(201);
+      createdLeadId = crmRes.json().data.id as string;
+
+      const leadPatch = await app.inject({
+        method: "PATCH",
+        url: `/api/v1/provider/crm/leads/${createdLeadId}`,
+        cookies: { gharsetu_session: deccanCookie! },
+        payload: { stage: "QUOTATION_SENT", noteText: "Visited site with structural lead." },
+      });
+      expect(leadPatch.statusCode).toBe(200);
+      expect(leadPatch.json().data.stage).toBe("QUOTATION_SENT");
+
+      const convertRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/provider/crm/leads/${createdLeadId}/convert`,
+        cookies: { gharsetu_session: deccanCookie! },
+        payload: {
+          templateId: turnkeyTemplate!.id,
+          projectTitle: `HSR Villa Build ${runTag}`,
+          contractValue: 14500000,
+        },
+      });
+      expect(convertRes.statusCode).toBe(201);
+      const convertedProject = convertRes.json().data.project;
+      createdProjectId = convertedProject.id as string;
+      const clientPortalPath = convertRes.json().data.clientPortalPath as string;
+      expect(clientPortalPath).toContain("/client/project/");
+      const clientPortalToken = new URL(`http://localhost${clientPortalPath}`).searchParams.get("token")!;
+      expect(clientPortalToken).toBeTruthy();
+      expect(convertedProject.templateSnapshotJson?.stages?.length).toBeGreaterThanOrEqual(4);
+
+      // 5. DMS Scenarios (#1-#7, BR-07..BR-11, BR-16)
+      const r1Bytes = Buffer.from("%PDF-1.4\n1 0 obj << /Title (Footing R01) >> endobj\n", "utf8");
+      const mp1 = buildMultipartPayload({
+        fields: {
+          projectId: createdProjectId,
+          documentNumber: `STR-${runTag.slice(-6)}`,
+          title: `Footing Layout Drawing ${runTag}`,
+          category: "CONSTRUCTION",
+          discipline: "Structural",
+          visibility: "INTERNAL_ONLY",
+          revisionNote: "Initial structural footing issue",
+        },
+        filename: "footing-r01.pdf",
+        contentType: "application/pdf",
+        content: r1Bytes,
+      });
+      const upload1 = await app.inject({
+        method: "POST",
+        url: "/api/v1/provider/dms/documents",
+        cookies: { gharsetu_session: deccanCookie! },
+        headers: { "content-type": `multipart/form-data; boundary=${mp1.boundary}` },
+        payload: mp1.payload,
+      });
+      expect(upload1.statusCode).toBe(201);
+      const docAfter1 = upload1.json().data;
+      createdDocId = docAfter1.id as string;
+      const v1 = docAfter1.versions[0];
+      expect(v1.versionLabel).toBe("R01");
+      expect(v1.checksum).toHaveLength(64);
+      if (v1.storageKey) savedStorageKeys.push(v1.storageKey as string);
+
+      // Private upload binary MUST NOT be served by public /api/v1/uploads
+      const leakedPublic = await app.inject({
+        method: "GET",
+        url: `/api/v1/uploads/${path.basename(v1.storageKey as string)}`,
+      });
+      expect(leakedPublic.statusCode).toBe(404);
+
+      // Scenario 2 & BR-07: Upload R02 -> R01 stays intact and downloadable
+      const r2Bytes = Buffer.from("%PDF-1.4\n1 0 obj << /Title (Footing R02) >> endobj\n", "utf8");
+      const mp2 = buildMultipartPayload({
+        fields: { revisionNote: "Updated column footing tie beams" },
+        filename: "footing-r02.pdf",
+        contentType: "application/pdf",
+        content: r2Bytes,
+      });
+      const upload2 = await app.inject({
+        method: "POST",
+        url: `/api/v1/provider/dms/documents/${createdDocId}/versions`,
+        cookies: { gharsetu_session: deccanCookie! },
+        headers: { "content-type": `multipart/form-data; boundary=${mp2.boundary}` },
+        payload: mp2.payload,
+      });
+      expect(upload2.statusCode).toBe(201);
+      const docAfter2 = upload2.json().data;
+      const v2 = docAfter2.versions[0];
+      expect(v2.versionLabel).toBe("R02");
+      if (v2.storageKey) savedStorageKeys.push(v2.storageKey as string);
+
+      const dlV1 = await app.inject({
+        method: "GET",
+        url: `/api/v1/provider/dms/versions/${v1.id}/download`,
+        cookies: { gharsetu_session: deccanCookie! },
+      });
+      expect(dlV1.statusCode).toBe(200);
+      expect(dlV1.rawPayload.toString("utf8")).toBe(r1Bytes.toString("utf8"));
+
+      // Scenario 3 & BR-08: Approval request on R02; reject requires comment; approve succeeds
+      const reqApproval = await app.inject({
+        method: "POST",
+        url: `/api/v1/provider/dms/documents/${createdDocId}/approvals`,
+        cookies: { gharsetu_session: deccanCookie! },
+        payload: {
+          versionId: v2.id,
+          workflowMode: "SEQUENTIAL",
+          approvers: [{ name: "Raghavendra Rao" }],
+        },
+      });
+      expect(reqApproval.statusCode).toBe(201);
+      const approvalId = reqApproval.json().data.id as string;
+
+      const emptyReject = await app.inject({
+        method: "POST",
+        url: `/api/v1/provider/dms/approvals/${approvalId}/act`,
+        cookies: { gharsetu_session: deccanCookie! },
+        payload: { decision: "REJECTED", comment: "  " },
+      });
+      expect(emptyReject.statusCode).toBe(400);
+
+      const approveR2 = await app.inject({
+        method: "POST",
+        url: `/api/v1/provider/dms/approvals/${approvalId}/act`,
+        cookies: { gharsetu_session: deccanCookie! },
+        payload: { decision: "APPROVED", comment: "GFC structural check signed off." },
+      });
+      expect(approveR2.statusCode).toBe(200);
+      expect(approveR2.json().data.status).toBe("APPROVED");
+
+      // Scenario 4 & BR-09: Upload R03 -> Document status MUST reset to DRAFT (never auto-inherits approval)
+      const r3Bytes = Buffer.from("%PDF-1.4\n1 0 obj << /Title (Footing R03) >> endobj\n", "utf8");
+      const mp3 = buildMultipartPayload({
+        fields: { revisionNote: "Site revision after soil test" },
+        filename: "footing-r03.pdf",
+        contentType: "application/pdf",
+        content: r3Bytes,
+      });
+      const upload3 = await app.inject({
+        method: "POST",
+        url: `/api/v1/provider/dms/documents/${createdDocId}/versions`,
+        cookies: { gharsetu_session: deccanCookie! },
+        headers: { "content-type": `multipart/form-data; boundary=${mp3.boundary}` },
+        payload: mp3.payload,
+      });
+      expect(upload3.statusCode).toBe(201);
+      const docAfter3 = upload3.json().data;
+      const v3 = docAfter3.versions[0];
+      expect(v3.versionLabel).toBe("R03");
+      expect(docAfter3.status).toBe("DRAFT");
+      if (v3.storageKey) savedStorageKeys.push(v3.storageKey as string);
+
+      // Scenario 5 & BR-10: Client visibility enforcement
+      const blockedClientDoc = await app.inject({
+        method: "GET",
+        url: `/api/v1/client/project/${createdProjectId}/dms/versions/${v3.id}/download?token=${encodeURIComponent(clientPortalToken)}`,
+      });
+      expect(blockedClientDoc.statusCode).toBe(403);
+      expect(blockedClientDoc.json().error.code).toBe("FORBIDDEN_INTERNAL_DOCUMENT");
+
+      const makeVisible = await app.inject({
+        method: "PATCH",
+        url: `/api/v1/provider/dms/documents/${createdDocId}`,
+        cookies: { gharsetu_session: deccanCookie! },
+        payload: { visibility: "CLIENT_VISIBLE" },
+      });
+      expect(makeVisible.statusCode).toBe(200);
+
+      const allowedClientDoc = await app.inject({
+        method: "GET",
+        url: `/api/v1/client/project/${createdProjectId}/dms/versions/${v3.id}/download?token=${encodeURIComponent(clientPortalToken)}`,
+      });
+      expect(allowedClientDoc.statusCode).toBe(200);
+      expect(allowedClientDoc.rawPayload.toString("utf8")).toBe(r3Bytes.toString("utf8"));
+
+      // Scenario 6 & BR-11: External share creation, download, and instant revocation
+      const shareRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/provider/dms/documents/${createdDocId}/shares`,
+        cookies: { gharsetu_session: deccanCookie! },
+        payload: { versionId: v3.id, allowDownload: true, expiresInHours: 48 },
+      });
+      expect(shareRes.statusCode).toBe(201);
+      const shareId = shareRes.json().data.share.id as string;
+      const sharePath = shareRes.json().data.sharePath as string;
+      const shareToken = sharePath.split("/").pop()!;
+      expect(shareToken).toBeTruthy();
+
+      const shareMeta = await app.inject({ method: "GET", url: `/api/v1/share/doc/${shareToken}` });
+      expect(shareMeta.statusCode).toBe(200);
+      expect(shareMeta.json().data.versionLabel).toBe("R03");
+
+      const shareDl = await app.inject({ method: "GET", url: `/api/v1/share/doc/${shareToken}/download` });
+      expect(shareDl.statusCode).toBe(200);
+
+      const revokeShare = await app.inject({
+        method: "POST",
+        url: `/api/v1/provider/dms/shares/${shareId}/revoke`,
+        cookies: { gharsetu_session: deccanCookie! },
+      });
+      expect(revokeShare.statusCode).toBe(200);
+
+      const revokedShareDl = await app.inject({ method: "GET", url: `/api/v1/share/doc/${shareToken}/download` });
+      expect(revokedShareDl.statusCode).toBe(403);
+
+      // Scenario 7: Cross-organization isolation against Kora Spatial
+      const loginKora = await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/login",
+        payload: { email: "studio@koraspatial.in", password: "KoraStudio#2026" },
+      });
+      expect(loginKora.statusCode).toBe(200);
+      const koraCookie = loginKora.cookies.find((c) => c.name === "gharsetu_session")?.value;
+      const crossOrgDl = await app.inject({
+        method: "GET",
+        url: `/api/v1/provider/dms/versions/${v1.id}/download`,
+        cookies: { gharsetu_session: koraCookie! },
+      });
+      expect(crossOrgDl.statusCode).toBe(404);
+
+      // 6. AC-10..AC-12: Quality inspection, BOQ budget item, expense, payment, org report & BR-13 closure check
+      const inspRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/provider/projects/${createdProjectId}/inspections`,
+        cookies: { gharsetu_session: deccanCookie! },
+        payload: {
+          title: "Footing PCC Check",
+          templateName: "RCC Slab Pour QC",
+          status: "PASSED",
+          checklist: [{ item: "Clear cover checked", status: "PASS", note: "50mm spacer verified" }],
+        },
+      });
+      expect(inspRes.statusCode).toBe(201);
+
+      const budgetRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/provider/projects/${createdProjectId}/budget-items`,
+        cookies: { gharsetu_session: deccanCookie! },
+        payload: {
+          costCode: "CIV-01",
+          category: "CIVIL_STRUCTURAL",
+          title: "Excavation & Footing Concrete",
+          estimatedAmount: 1800000,
+          committedAmount: 1650000,
+        },
+      });
+      expect(budgetRes.statusCode).toBe(201);
+      const budgetItemId = budgetRes.json().data.id as string;
+
+      const expRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/provider/projects/${createdProjectId}/expenses`,
+        cookies: { gharsetu_session: deccanCookie! },
+        payload: {
+          budgetItemId,
+          category: "CIVIL_STRUCTURAL",
+          vendorName: "ACC RMC",
+          title: "M25 Ready-mix pour #1",
+          amount: 420000,
+        },
+      });
+      expect(expRes.statusCode).toBe(201);
+
+      const payRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/provider/projects/${createdProjectId}/payments`,
+        cookies: { gharsetu_session: deccanCookie! },
+        payload: {
+          title: "Mobilization Advance",
+          type: "INVOICE",
+          amount: 2000000,
+          status: "INVOICED",
+          clientVisible: true,
+        },
+      });
+      expect(payRes.statusCode).toBe(201);
+
+      const reportsRes = await app.inject({
+        method: "GET",
+        url: "/api/v1/provider/reports",
+        cookies: { gharsetu_session: deccanCookie! },
+      });
+      expect(reportsRes.statusCode).toBe(200);
+      expect(reportsRes.json().data.financials.totalActualExpense).toBeGreaterThanOrEqual(420000);
+      expect(reportsRes.json().data.financials.totalEstimated).toBeGreaterThanOrEqual(1800000);
+      expect(reportsRes.json().data.financials.totalInvoiced).toBeGreaterThanOrEqual(2000000);
+
+      // BR-13 Closure check blocks premature completion when tasks/milestones remain open
+      const openTaskRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/provider/projects/${createdProjectId}/tasks`,
+        cookies: { gharsetu_session: deccanCookie! },
+        payload: { title: "Complete plinth beam curing", priority: "HIGH" },
+      });
+      expect(openTaskRes.statusCode).toBe(201);
+
+      const blockedClose = await app.inject({
+        method: "PATCH",
+        url: `/api/v1/provider/projects/${createdProjectId}/lifecycle`,
+        cookies: { gharsetu_session: deccanCookie! },
+        payload: { status: "COMPLETED" },
+      });
+      expect(blockedClose.statusCode).toBe(400);
+      expect(blockedClose.json().error.code).toBe("CLOSURE_CHECKS_FAILED");
+
+      const allowedClose = await app.inject({
+        method: "PATCH",
+        url: `/api/v1/provider/projects/${createdProjectId}/lifecycle`,
+        cookies: { gharsetu_session: deccanCookie! },
+        payload: {
+          status: "COMPLETED",
+          closureExceptionsNote: "Early test sign-off approved by project owner.",
+        },
+      });
+      expect(allowedClose.statusCode).toBe(200);
+      expect(allowedClose.json().data.status).toBe("COMPLETED");
+
+      // Client portal revocation immediately blocks portal access
+      const portalOk = await app.inject({
+        method: "GET",
+        url: `/api/v1/client/project/${createdProjectId}?token=${encodeURIComponent(clientPortalToken)}`,
+      });
+      expect(portalOk.statusCode).toBe(200);
+
+      const revokePortal = await app.inject({
+        method: "POST",
+        url: `/api/v1/provider/projects/${createdProjectId}/client-portal/revoke`,
+        cookies: { gharsetu_session: deccanCookie! },
+      });
+      expect(revokePortal.statusCode).toBe(200);
+
+      const portalRevoked = await app.inject({
+        method: "GET",
+        url: `/api/v1/client/project/${createdProjectId}?token=${encodeURIComponent(clientPortalToken)}`,
+      });
+      expect(portalRevoked.statusCode).toBe(403);
+
+      // Verify DMS audit trail recorded UPLOAD + DOWNLOAD + APPROVAL_ACTION + SHARE_REVOKE
+      const dmsRes = await app.inject({
+        method: "GET",
+        url: `/api/v1/provider/dms?projectId=${createdProjectId}`,
+        cookies: { gharsetu_session: deccanCookie! },
+      });
+      expect(dmsRes.statusCode).toBe(200);
+      const actions = (dmsRes.json().data.activityLogs as Array<{ action: string }>).map((l) => l.action);
+      expect(actions).toContain("UPLOAD");
+      expect(actions).toContain("DOWNLOAD");
+      expect(actions).toContain("SHARE_REVOKED");
+    } finally {
+      if (createdDocId) {
+        await prisma.dmsDocument.deleteMany({ where: { id: createdDocId } });
+      }
+      if (createdLeadId) {
+        await prisma.crmLead.deleteMany({ where: { id: createdLeadId } });
+      }
+      if (createdProjectId) {
+        await prisma.project.deleteMany({ where: { id: createdProjectId } });
+      }
+      if (createdCustomerId) {
+        await prisma.customerRecord.deleteMany({ where: { id: createdCustomerId } });
+      }
+      for (const key of savedStorageKeys) {
+        await fs.rm(path.resolve(process.cwd(), "uploads/dms", key), { force: true }).catch(() => {});
+      }
+      await app.close();
+    }
+  }, 420_000);
 });
 

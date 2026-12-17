@@ -216,6 +216,16 @@ model ProviderBusiness {
   projects          Project[]
   reviews           ProjectReview[]
   reports           TrustReport[]
+  customers         CustomerRecord[]
+  crmLeads          CrmLead[]
+  templates         ProjectTemplate[]
+  dmsFolders        DmsFolder[]
+  dmsDocuments      DmsDocument[]
+  dmsActivityLogs   DmsActivityLog[]
+  inspections       SiteInspection[]
+  budgetItems       ProjectBudgetItem[]
+  expenses          ProjectExpense[]
+  payments          ProjectPayment[]
 
   @@index([primaryCitySlug, verificationStatus, isAcceptingLeads])
   @@index([ownerUserId])
@@ -239,6 +249,9 @@ model ProviderMember {
   user          User?                    @relation("UserMemberAccount", fields: [userId], references: [id], onDelete: SetNull)
   assignedLeads ProviderLeadAssignment[] @relation("AssignedMember")
   assignedTasks ProjectTask[]
+  ownedCrmLeads CrmLead[]                @relation("CrmLeadOwner")
+  ownedProjects Project[]                @relation("ProjectOwnerMember")
+  approvalSteps DmsApprovalStep[]        @relation("DmsStepApprover")
 
   @@unique([providerId, email])
   @@unique([providerId, userId])
@@ -465,37 +478,59 @@ model ProjectAgreement {
 }
 
 model Project {
-  id                  String    @id @default(cuid())
-  projectCode         String    @unique
-  assignmentId        String    @unique
-  providerId          String
-  customerUserId      String?
-  activeAgreementId   String?
-  title               String
-  countryCode         String    @default("IN")
-  currencyCode        String    @default("INR")
-  contractValue       Int
-  status              String    @default("ACTIVE")
-  startDate           DateTime  @default(now())
-  targetEndDate       DateTime?
-  handoverRequestedAt DateTime?
-  handoverNotes       String?
-  handoverCertUrl     String?
-  completedAt         DateTime?
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
+  id                    String    @id @default(cuid())
+  projectCode           String    @unique
+  assignmentId          String?   @unique
+  providerId            String
+  customerUserId        String?
+  customerId            String?
+  ownerMemberId         String?
+  templateId            String?
+  templateSnapshotJson  Json      @default("{}")
+  vertical              String    @default("CONSTRUCTION")
+  currentStage          String    @default("Site Execution")
+  locationText          String?
+  description           String?
+  activeAgreementId     String?
+  title                 String
+  countryCode           String    @default("IN")
+  currencyCode          String    @default("INR")
+  contractValue         Int       @default(0)
+  status                String    @default("ACTIVE")
+  clientAccessTokenHash String?   @unique
+  clientRevokedAt       DateTime?
+  isArchived            Boolean   @default(false)
+  closureExceptionsNote String?
+  startDate             DateTime  @default(now())
+  targetEndDate         DateTime?
+  handoverRequestedAt   DateTime?
+  handoverNotes         String?
+  handoverCertUrl       String?
+  completedAt           DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
-  assignment   ProviderLeadAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
-  provider     ProviderBusiness       @relation(fields: [providerId], references: [id], onDelete: Cascade)
-  customerUser User?                  @relation("CustomerProjects", fields: [customerUserId], references: [id], onDelete: SetNull)
+  assignment   ProviderLeadAssignment? @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  provider     ProviderBusiness        @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  customerUser User?                   @relation("CustomerProjects", fields: [customerUserId], references: [id], onDelete: SetNull)
+  customer     CustomerRecord?         @relation("CustomerRecordProjects", fields: [customerId], references: [id], onDelete: SetNull)
+  ownerMember  ProviderMember?         @relation("ProjectOwnerMember", fields: [ownerMemberId], references: [id], onDelete: SetNull)
+  template     ProjectTemplate?        @relation(fields: [templateId], references: [id], onDelete: SetNull)
   milestones   ProjectMilestone[]
   tasks        ProjectTask[]
   updates      ProjectUpdate[]
   changeOrders ChangeOrder[]
   review       ProjectReview?
+  dmsFolders   DmsFolder[]
+  dmsDocuments DmsDocument[]
+  inspections  SiteInspection[]
+  budgetItems  ProjectBudgetItem[]
+  expenses     ProjectExpense[]
+  payments     ProjectPayment[]
 
-  @@index([providerId, status])
+  @@index([providerId, status, isArchived])
   @@index([customerUserId, status])
+  @@index([customerId])
 }
 
 model ChangeOrder {
@@ -549,10 +584,13 @@ model ProjectTask {
   projectId        String
   milestoneId      String?
   assignedMemberId String?
+  dependsOnTaskId  String?
+  stageName        String?
   title            String
   description      String?
   priority         String    @default("MEDIUM")
   status           String    @default("TODO")
+  checklistJson    Json      @default("[]")
   dueDate          DateTime?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
@@ -560,8 +598,338 @@ model ProjectTask {
   project        Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
   milestone      ProjectMilestone? @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
   assignedMember ProviderMember?   @relation(fields: [assignedMemberId], references: [id], onDelete: SetNull)
+  dependsOnTask  ProjectTask?      @relation("TaskDependency", fields: [dependsOnTaskId], references: [id], onDelete: SetNull)
+  dependentTasks ProjectTask[]     @relation("TaskDependency")
 
   @@index([projectId, status])
+  @@index([assignedMemberId])
+}
+
+model CustomerRecord {
+  id             String   @id @default(cuid())
+  providerId     String
+  customerType   String   @default("INDIVIDUAL")
+  name           String
+  email          String?
+  phone          String?
+  companyName    String?
+  taxRef         String?
+  billingAddress String?
+  city           String?
+  notes          String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  provider ProviderBusiness  @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  contacts CustomerContact[]
+  crmLeads CrmLead[]
+  projects Project[]         @relation("CustomerRecordProjects")
+
+  @@index([providerId, name])
+  @@index([providerId, email])
+  @@index([providerId, phone])
+}
+
+model CustomerContact {
+  id          String   @id @default(cuid())
+  customerId  String
+  name        String
+  designation String?
+  email       String?
+  phone       String?
+  isPrimary   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  customer CustomerRecord @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+}
+
+model CrmLead {
+  id                 String   @id @default(cuid())
+  providerId         String
+  customerId         String?
+  ownerMemberId      String?
+  leadCode           String   @unique
+  source             String   @default("MANUAL")
+  contactName        String
+  contactPhone       String?
+  contactEmail       String?
+  location           String
+  siteAddress        String?
+  projectType        String   @default("CONSTRUCTION")
+  scopeSummary       String
+  budgetLabel        String?
+  expectedTimeline   String?
+  stage              String   @default("NEW")
+  quotationAmount    Int?
+  quotationNotes     String?
+  notesJson          Json     @default("[]")
+  convertedProjectId String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  provider    ProviderBusiness @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  customer    CustomerRecord?  @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  ownerMember ProviderMember?  @relation("CrmLeadOwner", fields: [ownerMemberId], references: [id], onDelete: SetNull)
+
+  @@index([providerId, stage, createdAt])
+}
+
+model ProjectTemplate {
+  id                    String   @id @default(cuid())
+  providerId            String?
+  slug                  String   @unique
+  name                  String
+  vertical              String   @default("CONSTRUCTION")
+  description           String
+  stagesJson            Json     @default("[]")
+  enabledModulesJson    Json     @default("[]")
+  defaultMilestonesJson Json     @default("[]")
+  defaultTasksJson      Json     @default("[]")
+  docCategoriesJson     Json     @default("[]")
+  isActive              Boolean  @default(true)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  provider ProviderBusiness? @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  projects Project[]
+
+  @@index([vertical, isActive])
+  @@index([providerId])
+}
+
+model DmsFolder {
+  id              String   @id @default(cuid())
+  providerId      String
+  projectId       String?
+  parentId        String?
+  name            String
+  isArchived      Boolean  @default(false)
+  createdByUserId String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  provider  ProviderBusiness @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  project   Project?         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  parent    DmsFolder?       @relation("FolderHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children  DmsFolder[]      @relation("FolderHierarchy")
+  documents DmsDocument[]
+
+  @@index([providerId, projectId, isArchived])
+}
+
+model DmsDocument {
+  id               String   @id @default(cuid())
+  providerId       String
+  projectId        String?
+  folderId         String?
+  documentNumber   String
+  title            String
+  category         String   @default("CONSTRUCTION")
+  discipline       String?
+  locationArea     String?
+  visibility       String   @default("INTERNAL_ONLY")
+  status           String   @default("DRAFT")
+  currentVersionId String?
+  tags             String[]
+  isArchived       Boolean  @default(false)
+  createdByUserId  String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  provider  ProviderBusiness     @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  project   Project?             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  folder    DmsFolder?           @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  versions  DmsDocumentVersion[]
+  approvals DmsApprovalRequest[]
+  shares    DmsDocumentShare[]
+  logs      DmsActivityLog[]
+
+  @@unique([providerId, documentNumber])
+  @@index([providerId, projectId, visibility, isArchived])
+  @@index([providerId, category, status])
+}
+
+model DmsDocumentVersion {
+  id               String   @id @default(cuid())
+  documentId       String
+  versionNumber    Int      @default(1)
+  versionLabel     String   @default("R01")
+  storageKey       String
+  originalFilename String
+  mimeType         String
+  byteSize         Int
+  checksum         String
+  revisionNote     String?
+  uploadedByUserId String?
+  uploadedByName   String
+  createdAt        DateTime @default(now())
+
+  document DmsDocument          @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  approval DmsApprovalRequest[]
+
+  @@unique([documentId, versionNumber])
+  @@index([documentId, createdAt])
+}
+
+model DmsApprovalRequest {
+  id              String    @id @default(cuid())
+  documentId      String
+  versionId       String
+  requesterUserId String?
+  requesterName   String
+  workflowMode    String    @default("SEQUENTIAL")
+  status          String    @default("PENDING")
+  dueDate         DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  document DmsDocument        @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  version  DmsDocumentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  steps    DmsApprovalStep[]
+
+  @@index([documentId, versionId, status])
+}
+
+model DmsApprovalStep {
+  id                String    @id @default(cuid())
+  approvalRequestId String
+  sequenceOrder     Int       @default(1)
+  approverMemberId  String?
+  approverName      String
+  decision          String    @default("PENDING")
+  comment           String?
+  actedAt           DateTime?
+  actedByUserId     String?
+
+  approvalRequest DmsApprovalRequest @relation(fields: [approvalRequestId], references: [id], onDelete: Cascade)
+  approverMember  ProviderMember?    @relation("DmsStepApprover", fields: [approverMemberId], references: [id], onDelete: SetNull)
+
+  @@index([approvalRequestId, sequenceOrder])
+}
+
+model DmsDocumentShare {
+  id              String    @id @default(cuid())
+  documentId      String
+  versionId       String?
+  tokenHash       String    @unique
+  recipientEmail  String?
+  allowDownload   Boolean   @default(true)
+  expiresAt       DateTime?
+  revokedAt       DateTime?
+  createdByUserId String?
+  createdAt       DateTime  @default(now())
+
+  document DmsDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([documentId, revokedAt])
+}
+
+model DmsActivityLog {
+  id          String   @id @default(cuid())
+  providerId  String
+  documentId  String?
+  versionId   String?
+  actorUserId String?
+  actorName   String
+  action      String
+  detailsJson Json     @default("{}")
+  createdAt   DateTime @default(now())
+
+  provider ProviderBusiness @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  document DmsDocument?     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([providerId, createdAt])
+  @@index([documentId, createdAt])
+}
+
+model SiteInspection {
+  id               String   @id @default(cuid())
+  projectId        String
+  providerId       String
+  title            String
+  templateName     String   @default("General Site QC")
+  locationArea     String?
+  inspectorName    String
+  status           String   @default("OPEN")
+  checklistJson    Json     @default("[]")
+  findings         String?
+  correctiveAction String?
+  linkedDocumentId String?
+  inspectedAt      DateTime @default(now())
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  project  Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  provider ProviderBusiness @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, status])
+  @@index([providerId])
+}
+
+model ProjectBudgetItem {
+  id              String   @id @default(cuid())
+  projectId       String
+  providerId      String
+  costCode        String
+  category        String   @default("CIVIL_STRUCTURAL")
+  title           String
+  estimatedAmount Int      @default(0)
+  committedAmount Int      @default(0)
+  isArchived      Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  project  Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  provider ProviderBusiness @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  expenses ProjectExpense[]
+
+  @@index([projectId, isArchived])
+}
+
+model ProjectExpense {
+  id               String   @id @default(cuid())
+  projectId        String
+  providerId       String
+  budgetItemId     String?
+  category         String   @default("CIVIL_STRUCTURAL")
+  vendorName       String?
+  title            String
+  amount           Int
+  expenseDate      DateTime @default(now())
+  linkedDocumentId String?
+  notes            String?
+  isArchived       Boolean  @default(false)
+  recordedByName   String
+  createdAt        DateTime @default(now())
+
+  project    Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  provider   ProviderBusiness   @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  budgetItem ProjectBudgetItem? @relation(fields: [budgetItemId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, isArchived, expenseDate])
+}
+
+model ProjectPayment {
+  id            String    @id @default(cuid())
+  projectId     String
+  providerId    String
+  title         String
+  type          String    @default("INVOICE")
+  amount        Int
+  status        String    @default("SCHEDULED")
+  dueDate       DateTime?
+  receivedAt    DateTime?
+  referenceNo   String?
+  clientVisible Boolean   @default(true)
+  isArchived    Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+
+  project  Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  provider ProviderBusiness @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, isArchived, status])
 }
 
 model ProjectUpdate {

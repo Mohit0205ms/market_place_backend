@@ -88,6 +88,70 @@ import {
   updateProjectStatus,
   updateProjectTask,
 } from "../services/projectService.js";
+import {
+  addCustomerContact,
+  convertCrmLeadToProject,
+  createOrgCrmLead,
+  createOrgCustomer,
+  listOrgCrmLeads,
+  listOrgCustomers,
+  updateOrgCrmLead,
+} from "../services/crmService.js";
+import { createOrgTemplate, listTemplatesForUser } from "../services/templateService.js";
+import {
+  actOnDmsApproval,
+  createDmsApprovalRequest,
+  createDmsDocumentWithVersion,
+  createDmsFolder,
+  createDmsShareLink,
+  downloadByShareToken,
+  downloadDmsVersionForClient,
+  downloadDmsVersionForProvider,
+  getPublicShareMetadata,
+  listDmsWorkspace,
+  revokeDmsShareLink,
+  updateDmsDocumentMeta,
+  updateDmsFolder,
+  uploadNewDmsVersion,
+} from "../services/dmsService.js";
+import {
+  addProjectBudgetItem,
+  createSiteInspection,
+  createStandaloneProject,
+  getOrganizationReports,
+  getStandaloneClientPortal,
+  listStandaloneAndManagedProjects,
+  markPaymentReceived,
+  recordProjectExpense,
+  recordProjectPayment,
+  revokeStandaloneClientPortal,
+  rotateStandaloneClientPortalToken,
+  updateProjectLifecycle,
+} from "../services/constructorOsService.js";
+
+async function readMultipartFileAndFields(req: FastifyRequest): Promise<{
+  fields: Record<string, string>;
+  file: { buffer: Buffer; mimetype: string; originalName: string };
+}> {
+  const fields: Record<string, string> = {};
+  let uploaded: { buffer: Buffer; mimetype: string; originalName: string } | null = null;
+  for await (const part of req.parts()) {
+    if (part.type === "file") {
+      if (!uploaded) {
+        const buffer = await part.toBuffer();
+        uploaded = { buffer, mimetype: part.mimetype, originalName: part.filename || "document" };
+      } else {
+        await part.toBuffer();
+      }
+    } else {
+      fields[part.fieldname] = String(part.value ?? "");
+    }
+  }
+  if (!uploaded) {
+    throw new DomainError("Please attach a document file.", 400, "MISSING_FILE");
+  }
+  return { fields, file: uploaded };
+}
 
 function sendError(reply: FastifyReply, err: unknown) {
   if (err instanceof ZodError) {
@@ -339,6 +403,44 @@ export async function registerV1Routes(app: FastifyInstance) {
       return reply.send({
         ok: true,
         data: { user: { id: user.id, email: user.email, fullName: user.fullName, role: user.role } },
+      });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/auth/dev-business-login", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      if (process.env.NODE_ENV === "production") {
+        throw new DomainError("Debug business login is disabled in production.", 403, "FORBIDDEN_IN_PRODUCTION");
+      }
+      const parsed = z.object({ target: z.enum(["deccan", "kora"]).default("deccan") }).parse(req.body ?? {});
+      const preferredEmail =
+        parsed.target === "kora" ? "studio@koraspatial.in" : "hello@deccanbuildcraft.in";
+
+      let user = await prisma.user.findFirst({
+        where: { email: preferredEmail, role: UserRole.PROVIDER, isActive: true },
+        select: { id: true, email: true, fullName: true, role: true },
+      });
+      if (!user) {
+        user = await prisma.user.findFirst({
+          where: { role: UserRole.PROVIDER, isActive: true, ownedBusinesses: { some: {} } },
+          select: { id: true, email: true, fullName: true, role: true },
+        });
+      }
+      if (!user) {
+        throw new DomainError(
+          "No active seeded business account found. Run npm run db:seed in backend.",
+          404,
+          "NOT_FOUND"
+        );
+      }
+
+      await createSessionForUser(req, reply, user.id);
+
+      return reply.send({
+        ok: true,
+        data: { user },
       });
     } catch (err) {
       return sendError(reply, err);
@@ -863,6 +965,430 @@ export async function registerV1Routes(app: FastifyInstance) {
       const { reviewId } = req.params as { reviewId: string };
       const res = await replyToProjectReview({ userId: user.id, reviewId, rawInput: req.body });
       return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  // --- Constructor Business & Project OS Routes (Org-Isolated CRM, Templates, DMS, Inspections, Financials) ---
+  app.get("/api/v1/provider/customers", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const data = await listOrgCustomers(user.id);
+      return reply.send({ ok: true, data: { customers: data } });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/customers", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const res = await createOrgCustomer(user.id, req.body);
+      return reply.status(201).send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/customers/:customerId/contacts", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { customerId } = req.params as { customerId: string };
+      const res = await addCustomerContact({ userId: user.id, customerId, rawInput: req.body });
+      return reply.status(201).send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.get("/api/v1/provider/crm/leads", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const data = await listOrgCrmLeads(user.id);
+      return reply.send({ ok: true, data: { leads: data } });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/crm/leads", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const res = await createOrgCrmLead(user.id, req.body);
+      return reply.status(201).send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.patch("/api/v1/provider/crm/leads/:leadId", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { leadId } = req.params as { leadId: string };
+      const res = await updateOrgCrmLead({ userId: user.id, leadId, actorName: user.fullName, rawInput: req.body });
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/crm/leads/:leadId/convert", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { leadId } = req.params as { leadId: string };
+      const res = await convertCrmLeadToProject({ userId: user.id, leadId, rawInput: req.body });
+      return reply.status(201).send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.get("/api/v1/provider/templates", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const data = await listTemplatesForUser(user.id);
+      return reply.send({ ok: true, data: { templates: data } });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/templates", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const res = await createOrgTemplate(user.id, req.body);
+      return reply.status(201).send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.get("/api/v1/provider/projects", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const data = await listStandaloneAndManagedProjects(user.id);
+      return reply.send({ ok: true, data: { projects: data } });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/projects", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const res = await createStandaloneProject(user.id, req.body);
+      return reply.status(201).send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.patch("/api/v1/provider/projects/:projectId/lifecycle", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { projectId } = req.params as { projectId: string };
+      const res = await updateProjectLifecycle({ userId: user.id, projectId, rawInput: req.body });
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/projects/:projectId/inspections", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { projectId } = req.params as { projectId: string };
+      const res = await createSiteInspection({ userId: user.id, actorName: user.fullName, projectId, rawInput: req.body });
+      return reply.status(201).send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/projects/:projectId/budget-items", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { projectId } = req.params as { projectId: string };
+      const res = await addProjectBudgetItem({ userId: user.id, projectId, rawInput: req.body });
+      return reply.status(201).send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/projects/:projectId/expenses", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { projectId } = req.params as { projectId: string };
+      const res = await recordProjectExpense({ userId: user.id, actorName: user.fullName, projectId, rawInput: req.body });
+      return reply.status(201).send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/projects/:projectId/payments", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { projectId } = req.params as { projectId: string };
+      const res = await recordProjectPayment({ userId: user.id, projectId, rawInput: req.body });
+      return reply.status(201).send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/payments/:paymentId/mark-received", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { paymentId } = req.params as { paymentId: string };
+      const body = (req.body ?? {}) as { referenceNo?: string };
+      const res = await markPaymentReceived({ userId: user.id, paymentId, referenceNo: body.referenceNo });
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/projects/:projectId/client-portal/rotate", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { projectId } = req.params as { projectId: string };
+      const res = await rotateStandaloneClientPortalToken(user.id, projectId);
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/projects/:projectId/client-portal/revoke", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { projectId } = req.params as { projectId: string };
+      const res = await revokeStandaloneClientPortal(user.id, projectId);
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.get("/api/v1/provider/reports", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const data = await getOrganizationReports(user.id);
+      return reply.send({ ok: true, data });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  // --- Document Management System (DMS) ---
+  app.get("/api/v1/provider/dms", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const q = (req.query ?? {}) as { projectId?: string; category?: string; status?: string; q?: string; includeArchived?: string };
+      const data = await listDmsWorkspace({
+        userId: user.id,
+        projectId: q.projectId,
+        category: q.category,
+        status: q.status,
+        q: q.q,
+        includeArchived: q.includeArchived === "1",
+      });
+      return reply.send({ ok: true, data });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/dms/folders", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const res = await createDmsFolder({ userId: user.id, rawInput: req.body });
+      return reply.status(201).send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.patch("/api/v1/provider/dms/folders/:folderId", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { folderId } = req.params as { folderId: string };
+      const res = await updateDmsFolder({ userId: user.id, folderId, actorName: user.fullName, rawInput: req.body });
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/dms/documents", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { fields, file } = await readMultipartFileAndFields(req);
+      const rawTags = fields.tags ? fields.tags.split(",").map((s) => s.trim()).filter(Boolean) : [];
+      const doc = await createDmsDocumentWithVersion({
+        userId: user.id,
+        actorName: user.fullName,
+        rawInput: {
+          projectId: fields.projectId || null,
+          folderId: fields.folderId || null,
+          documentNumber: fields.documentNumber || undefined,
+          title: fields.title || file.originalName,
+          category: fields.category || "CONSTRUCTION",
+          discipline: fields.discipline || "",
+          locationArea: fields.locationArea || "",
+          visibility: fields.visibility || "INTERNAL_ONLY",
+          revisionNote: fields.revisionNote || "",
+          tags: rawTags,
+        },
+        file,
+      });
+      return reply.status(201).send({ ok: true, data: doc });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/dms/documents/:documentId/versions", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { documentId } = req.params as { documentId: string };
+      const { fields, file } = await readMultipartFileAndFields(req);
+      const doc = await uploadNewDmsVersion({
+        userId: user.id,
+        actorName: user.fullName,
+        documentId,
+        revisionNote: fields.revisionNote,
+        file,
+      });
+      return reply.status(201).send({ ok: true, data: doc });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.patch("/api/v1/provider/dms/documents/:documentId", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { documentId } = req.params as { documentId: string };
+      const res = await updateDmsDocumentMeta({ userId: user.id, actorName: user.fullName, documentId, rawInput: req.body });
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/dms/documents/:documentId/approvals", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { documentId } = req.params as { documentId: string };
+      const res = await createDmsApprovalRequest({ userId: user.id, actorName: user.fullName, documentId, rawInput: req.body });
+      return reply.status(201).send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/dms/approvals/:approvalId/act", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { approvalId } = req.params as { approvalId: string };
+      const res = await actOnDmsApproval({ userId: user.id, actorName: user.fullName, approvalId, rawInput: req.body });
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/dms/documents/:documentId/shares", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { documentId } = req.params as { documentId: string };
+      const res = await createDmsShareLink({ userId: user.id, actorName: user.fullName, documentId, rawInput: req.body });
+      return reply.status(201).send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post("/api/v1/provider/dms/shares/:shareId/revoke", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { shareId } = req.params as { shareId: string };
+      const res = await revokeDmsShareLink({ userId: user.id, actorName: user.fullName, shareId });
+      return reply.send({ ok: true, data: res });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.get("/api/v1/provider/dms/versions/:versionId/download", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = await requireRole(req, [UserRole.PROVIDER, UserRole.ADMIN]);
+      const { versionId } = req.params as { versionId: string };
+      const file = await downloadDmsVersionForProvider({ userId: user.id, actorName: user.fullName, versionId });
+      return reply
+        .header("Content-Type", file.mimeType)
+        .header("Content-Disposition", `inline; filename="${file.filename.replace(/"/g, "")}"`)
+        .send(file.buffer);
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  // --- Public Share Token & Standalone Client Project Portal Routes ---
+  app.get("/api/v1/share/doc/:token", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const { token } = req.params as { token: string };
+      const data = await getPublicShareMetadata(token);
+      return reply.send({ ok: true, data });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.get("/api/v1/share/doc/:token/download", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const { token } = req.params as { token: string };
+      const file = await downloadByShareToken(token);
+      return reply
+        .header("Content-Type", file.mimeType)
+        .header("Content-Disposition", `attachment; filename="${file.filename.replace(/"/g, "")}"`)
+        .send(file.buffer);
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.get("/api/v1/client/project/:projectId", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const { projectId } = req.params as { projectId: string };
+      const q = (req.query ?? {}) as { token?: string };
+      const user = await getCurrentUser(req);
+      const data = await getStandaloneClientPortal({ projectId, token: q.token, customerUserId: user?.id ?? null });
+      return reply.send({ ok: true, data });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.get("/api/v1/client/project/:projectId/dms/versions/:versionId/download", async (req: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const { projectId, versionId } = req.params as { projectId: string; versionId: string };
+      const q = (req.query ?? {}) as { token?: string };
+      const user = await getCurrentUser(req);
+      const file = await downloadDmsVersionForClient({
+        projectId,
+        versionId,
+        token: q.token,
+        customerUserId: user?.id ?? null,
+      });
+      return reply
+        .header("Content-Type", file.mimeType)
+        .header("Content-Disposition", `inline; filename="${file.filename.replace(/"/g, "")}"`)
+        .send(file.buffer);
     } catch (err) {
       return sendError(reply, err);
     }

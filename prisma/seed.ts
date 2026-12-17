@@ -95,6 +95,7 @@ async function main() {
       imageUrl: "/images/cat-interiors.jpg",
       imageAlt: "Warm contemporary Bengaluru apartment living room",
       displayOrder: 1,
+      isActive: true,
     },
     {
       slug: "turnkey-home-construction",
@@ -105,6 +106,7 @@ async function main() {
       imageUrl: "/images/cat-construction.jpg",
       imageAlt: "Modern Indian independent house construction site",
       displayOrder: 2,
+      isActive: false,
     },
     {
       slug: "civil-home-renovation",
@@ -115,6 +117,7 @@ async function main() {
       imageUrl: "/images/cat-renovation.jpg",
       imageAlt: "Contemporary kitchen renovation in Pune home",
       displayOrder: 3,
+      isActive: false,
     },
     {
       slug: "architectural-design-planning",
@@ -125,6 +128,7 @@ async function main() {
       imageUrl: "/images/portfolio-courtyard-villa.jpg",
       imageAlt: "Contemporary Indian courtyard duplex architectural study",
       displayOrder: 4,
+      isActive: false,
     },
   ];
 
@@ -641,6 +645,257 @@ async function main() {
         routingReason: "Category & East/North Bengaluru service-area fallback.",
       },
     });
+  }
+
+  // 4. Configurable Cross-Industry Project Templates (BRD Section 7)
+  const systemTemplates = [
+    {
+      slug: "turnkey-residential-construction",
+      name: "Turnkey Residential Construction",
+      vertical: "CONSTRUCTION",
+      description: "7-stage residential construction lifecycle from BOQ & foundation to structural inspections and handover.",
+      stagesJson: [
+        "Enquiry & Estimate",
+        "Contract & Initiation",
+        "Design & Preparation",
+        "BOQ & Budget",
+        "Site Execution",
+        "Monitoring & Inspections",
+        "Handover & Closure",
+      ],
+      enabledModulesJson: ["tasks", "milestones", "dms", "site_logs", "inspections", "financials", "client_portal"],
+      defaultMilestonesJson: [
+        { title: "Site Clearing, Excavation & Plinth Beam", description: "Boundary marking, footing excavation, and plinth concrete pour." },
+        { title: "RCC Superstructure & Roof Slabs", description: "Column, beam, and slab casting with cube test verification." },
+        { title: "Brickwork, Plastering & MEP Rough-In", description: "Masonry walls, internal/external plastering, plumbing & electrical conduits." },
+        { title: "Flooring, Waterproofing, Painting & Handover", description: "Tile laying, flood testing, fixtures, and as-built handover pack." },
+      ],
+      defaultTasksJson: [
+        { title: "Verify soil test & structural footing drawing R01", stageName: "Design & Preparation", priority: "HIGH" },
+        { title: "Finalize steel & concrete grade BOQ baseline", stageName: "BOQ & Budget", priority: "HIGH" },
+        { title: "Schedule plinth reinforcement QC inspection", stageName: "Site Execution", priority: "MEDIUM" },
+      ],
+      docCategoriesJson: ["LEGAL", "FINANCIAL", "ENGINEERING", "CONSTRUCTION", "SITE_QUALITY", "APPROVALS_HANDOVER"],
+      isActive: true,
+    },
+    {
+      slug: "interior-design-fitout",
+      name: "Full Home Interior Design & Fit-Out",
+      vertical: "INTERIOR",
+      description: "Consultation, site measurement, mood boards, material selections, carpentry & handover.",
+      stagesJson: [
+        "Consultation",
+        "Site Measurement",
+        "Concept & Mood Boards",
+        "Material & Finish Selection",
+        "Client Approval",
+        "Execution Coordination",
+        "Handover",
+      ],
+      enabledModulesJson: ["tasks", "milestones", "dms", "site_logs", "financials", "client_portal"],
+      defaultMilestonesJson: [
+        { title: "Measurement & 2D Furniture Layout", description: "Laser site measure and zoning approvals." },
+        { title: "3D Renders & Material Selection", description: "Laminates, veneers, stone, hardware & lighting schedule sign-off." },
+        { title: "Modular Carpentry, Lighting & Handover", description: "Factory installation, deep clean, and final snag closure." },
+      ],
+      defaultTasksJson: [
+        { title: "Capture laser site measurements & electrical points", stageName: "Site Measurement", priority: "HIGH" },
+        { title: "Upload kitchen & wardrobe elevation drawings for client approval", stageName: "Client Approval", priority: "MEDIUM" },
+      ],
+      docCategoriesJson: ["LEGAL", "FINANCIAL", "DESIGN", "SITE_QUALITY", "APPROVALS_HANDOVER"],
+      isActive: true,
+    },
+    {
+      slug: "architectural-design-planning",
+      name: "Architectural Design & Planning",
+      vertical: "ARCHITECTURE",
+      description: "Brief, site analysis, concept design, sanction drawings, working drawings, and handover.",
+      stagesJson: ["Brief", "Site Analysis", "Concept Design", "Design Development", "Technical Drawings", "Reviews & Submissions", "Handover"],
+      enabledModulesJson: ["tasks", "milestones", "dms", "client_portal"],
+      defaultMilestonesJson: [
+        { title: "Concept & Massing Presentation", description: "Site setbacks, sun-path & floor plan concepts." },
+        { title: "Good-for-Construction (GFC) Drawing Set", description: "Coordinated architectural & structural working drawings." },
+      ],
+      defaultTasksJson: [],
+      docCategoriesJson: ["DESIGN", "ENGINEERING", "LEGAL", "APPROVALS_HANDOVER"],
+      isActive: true,
+    },
+    {
+      slug: "engineering-consultancy",
+      name: "Engineering & Structural Consultancy",
+      vertical: "ENGINEERING",
+      description: "Project brief, structural/MEP calculations, technical drawings, internal & client review.",
+      stagesJson: ["Project Brief", "Assessment", "Calculations", "Technical Documentation", "Internal Review", "Client Review", "Final Submission"],
+      enabledModulesJson: ["tasks", "milestones", "dms", "inspections"],
+      defaultMilestonesJson: [
+        { title: "Structural Design Basis Report (DBR)", description: "Load assumptions, IS code checks, and soil parameters." },
+        { title: "Issued for Construction (IFC) Calculations", description: "Bar bending schedules and MEP schematics." },
+      ],
+      defaultTasksJson: [],
+      docCategoriesJson: ["ENGINEERING", "SITE_QUALITY", "APPROVALS_HANDOVER"],
+      isActive: true,
+    },
+  ];
+
+  const templateMap = new Map<string, string>();
+  for (const tpl of systemTemplates) {
+    const rec = await prisma.projectTemplate.upsert({
+      where: { slug: tpl.slug },
+      update: tpl,
+      create: tpl,
+    });
+    templateMap.set(tpl.slug, rec.id);
+  }
+
+  // 5. Seed Constructor Operating System Sample Workspace for Deccan Buildcraft LLP
+  const deccanId = providerMap.get("deccan-buildcraft-llp");
+  if (deccanId) {
+    const existingCust = await prisma.customerRecord.findFirst({
+      where: { providerId: deccanId, email: "mahesh.g@jayanagarhomes.in" },
+    });
+    const cust =
+      existingCust ??
+      (await prisma.customerRecord.create({
+        data: {
+          providerId: deccanId,
+          customerType: "INDIVIDUAL",
+          name: "Mahesh Gowda",
+          email: "mahesh.g@jayanagarhomes.in",
+          phone: "9845077123",
+          city: "Bengaluru",
+          billingAddress: "42, 4th Block East, Jayanagar, Bengaluru",
+          notes: "40x60 residential plot G+2 construction client.",
+        },
+      }));
+
+    const existingCrmLead = await prisma.crmLead.findUnique({ where: { leadCode: "CRM-2026-1001" } });
+    if (!existingCrmLead) {
+      await prisma.crmLead.create({
+        data: {
+          providerId: deccanId,
+          customerId: cust.id,
+          leadCode: "CRM-2026-1001",
+          source: "REFERRAL",
+          contactName: "Kavitha Shetty",
+          contactPhone: "9845088234",
+          contactEmail: "kavitha@shettyholdings.in",
+          location: "HSR Layout Sector 2, Bengaluru",
+          projectType: "CONSTRUCTION",
+          scopeSummary: "30x40 corner plot duplex construction — structural shell & turnkey finish quote requested.",
+          budgetLabel: "₹95L – ₹1.2Cr",
+          expectedTimeline: "Within 1 month",
+          stage: "QUOTATION_SENT",
+          quotationAmount: 9800000,
+          quotationNotes: "Shared itemized RCC + MEP + finishing BOQ v1.",
+          notesJson: [],
+        },
+      });
+    }
+
+    const existingConstrProj = await prisma.project.findUnique({ where: { projectCode: "PRJ-2026-DC01" } });
+    if (!existingConstrProj) {
+      const constrTplId = templateMap.get("turnkey-residential-construction") ?? null;
+      const proj = await prisma.project.create({
+        data: {
+          projectCode: "PRJ-2026-DC01",
+          providerId: deccanId,
+          customerId: cust.id,
+          templateId: constrTplId,
+          templateSnapshotJson: {
+            templateName: "Turnkey Residential Construction",
+            vertical: "CONSTRUCTION",
+            stages: systemTemplates[0]!.stagesJson,
+            enabledModules: systemTemplates[0]!.enabledModulesJson,
+          },
+          vertical: "CONSTRUCTION",
+          currentStage: "Site Execution",
+          locationText: "Jayanagar 4th Block, Bengaluru",
+          description: "Ground + 2 RCC framed residence on 2,400 sq ft plot with solar provisions and rainwater harvesting.",
+          title: "40x60 Jayanagar G+2 Residence Build",
+          countryCode: "IN",
+          currencyCode: "INR",
+          contractValue: 11200000,
+          status: "ACTIVE",
+          milestones: {
+            create: [
+              { title: "Footing Excavation & Plinth Concrete", displayOrder: 1, amount: 2200000, status: "APPROVED", approvedAt: new Date("2026-11-15T10:00:00.000Z") },
+              { title: "Ground & First Floor RCC Slabs", displayOrder: 2, amount: 3600000, status: "IN_PROGRESS" },
+              { title: "Masonry, Plastering & MEP Rough-In", displayOrder: 3, amount: 2800000, status: "PENDING" },
+              { title: "Finishing, Waterproofing & Handover", displayOrder: 4, amount: 2600000, status: "PENDING" },
+            ],
+          },
+          tasks: {
+            create: [
+              { title: "Complete 1st-floor slab shuttering & prop check", stageName: "Site Execution", priority: "HIGH", status: "IN_PROGRESS" },
+              { title: "Collect 28-day plinth concrete cube test report", stageName: "Monitoring & Inspections", priority: "MEDIUM", status: "DONE" },
+              { title: "Confirm concealed conduit layout with electrical team", stageName: "Site Execution", priority: "HIGH", status: "TODO" },
+            ],
+          },
+          updates: {
+            create: [
+              {
+                authorName: "Vikram Hegde",
+                authorRole: "BRAND",
+                updateType: "SITE_LOG",
+                visibility: "SHARED_WITH_CLIENT",
+                title: "Daily Site Log: 1st Floor Centering Complete",
+                notes: "8 carpenters + 4 helpers on site. Shuttering alignment checked and bar bending 80% complete.",
+              },
+            ],
+          },
+          inspections: {
+            create: [
+              {
+                providerId: deccanId,
+                title: "Plinth Beam Steel & Shuttering QC",
+                templateName: "RCC Slab Pour QC",
+                locationArea: "Ground Plinth",
+                inspectorName: "Vikram Hegde",
+                status: "PASSED",
+                checklistJson: [
+                  { item: "Formwork alignment, props & shuttering bracing verified", status: "PASS", note: "Plumb checked" },
+                  { item: "Reinforcement steel bar spacing, cover blocks & lap lengths checked", status: "PASS", note: "40mm cover blocks" },
+                ],
+                findings: "Ready for M25 concrete pour.",
+              },
+            ],
+          },
+          budgetItems: {
+            create: [
+              { providerId: deccanId, costCode: "STR-01", category: "CIVIL_STRUCTURAL", title: "Excavation, PCC, Steel & RCC Concrete", estimatedAmount: 5400000, committedAmount: 4200000 },
+              { providerId: deccanId, costCode: "MEP-02", category: "MEP", title: "Plumbing, Sanitary & Electrical Works", estimatedAmount: 1900000, committedAmount: 850000 },
+              { providerId: deccanId, costCode: "FIN-03", category: "FINISHES", title: "Flooring, Doors, Windows & Paint", estimatedAmount: 3200000, committedAmount: 0 },
+            ],
+          },
+          expenses: {
+            create: [
+              {
+                providerId: deccanId,
+                category: "CIVIL_STRUCTURAL",
+                vendorName: "Sri Balaji Steels & Cement",
+                title: "Fe-550D TMT Reinforcement Batch #2",
+                amount: 940000,
+                recordedByName: "Vikram Hegde",
+              },
+            ],
+          },
+          payments: {
+            create: [
+              { providerId: deccanId, title: "Mobilization & Plinth Stage Invoice", type: "RECEIPT", amount: 2200000, status: "RECEIVED", receivedAt: new Date("2026-11-16T09:00:00.000Z"), referenceNo: "UTR-881204", clientVisible: true },
+              { providerId: deccanId, title: "1st Floor Slab Stage Invoice", type: "INVOICE", amount: 1800000, status: "INVOICED", clientVisible: true },
+            ],
+          },
+        },
+      });
+
+      await prisma.dmsFolder.createMany({
+        data: [
+          { providerId: deccanId, projectId: proj.id, name: "01 Contracts & Statutory" },
+          { providerId: deccanId, projectId: proj.id, name: "02 Structural & GFC Drawings" },
+          { providerId: deccanId, projectId: proj.id, name: "03 BOQ & Invoices" },
+        ],
+      });
+    }
   }
 
   console.log("Backend seed complete.");

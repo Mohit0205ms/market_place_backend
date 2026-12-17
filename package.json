@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "db:generate": "prisma generate",
+    "db:generate": "prisma generate && node -e \"const fs=require('fs');fs.mkdirSync('prisma/.prisma-types',{recursive:true});fs.copyFileSync('node_modules/.prisma/client/index.d.ts','prisma/.prisma-types/index.d.ts');fs.writeFileSync('prisma/.prisma-types/index.js','module.exports = require(\\'../../node_modules/@prisma/client\\');\\n');\"",
     "db:push": "prisma db push",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",

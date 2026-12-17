@@ -291,7 +291,7 @@ export async function getProviderWorkspaceForUser(userId: string) {
   if (!access) return null;
   const { provider, actorRole, permissions } = access;
 
-  const [assignments, notifications] = await Promise.all([
+  const [assignments, notifications, managedProjects, customers, crmLeads, templates] = await Promise.all([
     prisma.providerLeadAssignment.findMany({
       where: { providerId: provider.id },
       orderBy: { createdAt: "desc" },
@@ -343,6 +343,47 @@ export async function getProviderWorkspaceForUser(userId: string) {
       orderBy: { createdAt: "desc" },
       take: 30,
     }),
+    prisma.project.findMany({
+      where: { providerId: provider.id },
+      orderBy: [{ isArchived: "asc" }, { createdAt: "desc" }],
+      include: {
+        customer: { select: { id: true, name: true, companyName: true, phone: true, email: true } },
+        ownerMember: { select: { id: true, name: true, role: true } },
+        assignment: { select: { id: true, request: { select: { referenceCode: true, customerName: true } } } },
+        milestones: { orderBy: { displayOrder: "asc" } },
+        tasks: {
+          orderBy: { createdAt: "asc" },
+          include: { assignedMember: { select: { id: true, name: true, role: true } } },
+        },
+        updates: { orderBy: { createdAt: "desc" }, take: 25 },
+        inspections: { orderBy: { inspectedAt: "desc" } },
+        budgetItems: { where: { isArchived: false }, orderBy: { createdAt: "asc" } },
+        expenses: { where: { isArchived: false }, orderBy: { expenseDate: "desc" } },
+        payments: { where: { isArchived: false }, orderBy: { createdAt: "asc" } },
+        changeOrders: { orderBy: { version: "desc" } },
+        review: true,
+      },
+    }),
+    prisma.customerRecord.findMany({
+      where: { providerId: provider.id },
+      orderBy: { createdAt: "desc" },
+      include: {
+        contacts: { orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }] },
+        _count: { select: { projects: true, crmLeads: true } },
+      },
+    }),
+    prisma.crmLead.findMany({
+      where: { providerId: provider.id },
+      orderBy: { createdAt: "desc" },
+      include: {
+        customer: { select: { id: true, name: true, companyName: true } },
+        ownerMember: { select: { id: true, name: true, role: true } },
+      },
+    }),
+    prisma.projectTemplate.findMany({
+      where: { isActive: true, OR: [{ providerId: null }, { providerId: provider.id }] },
+      orderBy: [{ providerId: "asc" }, { createdAt: "asc" }],
+    }),
   ]);
 
   const approvedPortfolioCount = provider.portfolioItems.filter(
@@ -373,15 +414,27 @@ export async function getProviderWorkspaceForUser(userId: string) {
     activeCount: assignments.filter((a) =>
       ["CONTACTED", "CONSULTATION_PLANNED", "PROPOSAL_SENT"].includes(a.status)
     ).length,
-    activeProjectsCount: assignments.filter((a) => a.project && a.project.status !== "COMPLETED").length,
-    wonCount: assignments.filter((a) => a.status === LeadStatus.WON).length,
-    completedCount: assignments.filter((a) => a.project?.status === "COMPLETED" || a.status === LeadStatus.WON).length,
+    activeProjectsCount: managedProjects.filter((p) => !p.isArchived && p.status !== "COMPLETED").length,
+    wonCount: assignments.filter((a) => a.status === LeadStatus.WON).length + crmLeads.filter((l) => l.stage === "WON").length,
+    completedCount: managedProjects.filter((p) => p.status === "COMPLETED").length,
     closedCount: assignments.filter((a) =>
       ["LOST", "CLOSED_UNQUALIFIED"].includes(a.status)
     ).length,
   };
 
-  return { provider, actorRole, permissions, completeness, assignments, notifications, funnelCounts };
+  return {
+    provider,
+    actorRole,
+    permissions,
+    completeness,
+    assignments,
+    managedProjects,
+    customers,
+    crmLeads,
+    templates,
+    notifications,
+    funnelCounts,
+  };
 }
 
 export async function toggleProviderAvailability(userId: string, isAcceptingLeads: boolean) {

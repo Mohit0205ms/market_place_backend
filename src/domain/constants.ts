@@ -58,7 +58,11 @@ export const ROLE_PERMISSIONS: Record<
   {
     readWorkspace: boolean;
     manageLeads: boolean;
+    manageCustomers: boolean;
     manageProjects: boolean;
+    manageDms: boolean;
+    approveDms: boolean;
+    manageFinancials: boolean;
     sendEstimates: boolean;
     manageAgreements: boolean;
     managePortfolio: boolean;
@@ -70,7 +74,11 @@ export const ROLE_PERMISSIONS: Record<
   VIEWER: {
     readWorkspace: true,
     manageLeads: false,
+    manageCustomers: false,
     manageProjects: false,
+    manageDms: false,
+    approveDms: false,
+    manageFinancials: false,
     sendEstimates: false,
     manageAgreements: false,
     managePortfolio: false,
@@ -81,7 +89,11 @@ export const ROLE_PERMISSIONS: Record<
   MANAGER: {
     readWorkspace: true,
     manageLeads: true,
+    manageCustomers: true,
     manageProjects: true,
+    manageDms: true,
+    approveDms: false,
+    manageFinancials: true,
     sendEstimates: true,
     manageAgreements: false,
     managePortfolio: false,
@@ -92,7 +104,11 @@ export const ROLE_PERMISSIONS: Record<
   ADMIN: {
     readWorkspace: true,
     manageLeads: true,
+    manageCustomers: true,
     manageProjects: true,
+    manageDms: true,
+    approveDms: true,
+    manageFinancials: true,
     sendEstimates: true,
     manageAgreements: true,
     managePortfolio: true,
@@ -103,7 +119,11 @@ export const ROLE_PERMISSIONS: Record<
   OWNER: {
     readWorkspace: true,
     manageLeads: true,
+    manageCustomers: true,
     manageProjects: true,
+    manageDms: true,
+    approveDms: true,
+    manageFinancials: true,
     sendEstimates: true,
     manageAgreements: true,
     managePortfolio: true,
@@ -111,6 +131,79 @@ export const ROLE_PERMISSIONS: Record<
     manageProfile: true,
     manageBillingOrDelete: true,
   },
+};
+
+export const CRM_LEAD_STAGES = [
+  "NEW",
+  "CONTACTED",
+  "REQUIREMENT_DISCUSSION",
+  "QUOTATION_SENT",
+  "NEGOTIATION",
+  "WON",
+  "LOST",
+] as const;
+
+export const PROJECT_VERTICALS = [
+  "CONSTRUCTION",
+  "INTERIOR",
+  "ARCHITECTURE",
+  "ENGINEERING",
+] as const;
+
+export const DMS_CATEGORIES = [
+  "LEGAL",
+  "FINANCIAL",
+  "DESIGN",
+  "ENGINEERING",
+  "CONSTRUCTION",
+  "SITE_QUALITY",
+  "COMMUNICATION",
+  "APPROVALS_HANDOVER",
+] as const;
+
+export const DMS_VISIBILITIES = ["INTERNAL_ONLY", "PROJECT_TEAM", "CLIENT_VISIBLE"] as const;
+
+export const DMS_STATUSES = [
+  "DRAFT",
+  "UNDER_REVIEW",
+  "APPROVED",
+  "CHANGES_REQUESTED",
+  "REJECTED",
+  "SUPERSEDED",
+] as const;
+
+export const BUDGET_CATEGORIES = [
+  "CIVIL_STRUCTURAL",
+  "MEP",
+  "FINISHES",
+  "DESIGN_CONSULTANCY",
+  "VENDOR_PROCUREMENT",
+  "CONTINGENCY",
+  "OTHER",
+] as const;
+
+export const DEFAULT_INSPECTION_TEMPLATES: Record<string, string[]> = {
+  "RCC Slab Pour QC": [
+    "Formwork alignment, props & shuttering bracing verified",
+    "Reinforcement steel bar spacing, cover blocks & lap lengths checked",
+    "Electrical conduits & plumbing sleeve cutouts placed prior to pour",
+    "Concrete slump & cube sampling arranged",
+  ],
+  "Waterproofing Flood Test": [
+    "Surface cleaned, crack-filled & fillet coving completed",
+    "Sunken slab chemical coating cured as per spec",
+    "72-hour standing water ponding test passed with zero seepage",
+  ],
+  "Plumbing Pressure & Hydro Test": [
+    "CPVC / UPVC joints pressure tested to required bar pressure",
+    "Drainage slope gradient verified with spirit level",
+    "Concealed valve shutoffs accessible & tagged",
+  ],
+  "Finishing & Handover Snag Walk": [
+    "Wall plaster plumbness & paint uniformity checked under natural light",
+    "Door/window hardware, hinges & locks operating smoothly",
+    "DB labelling, earthing & fixture switching verified",
+  ],
 };
 
 export const PROJECT_STATUSES = ["ACTIVE", "ON_HOLD", "HANDOVER_PENDING", "COMPLETED"] as const;

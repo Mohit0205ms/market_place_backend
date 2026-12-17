@@ -281,7 +281,7 @@ export async function updateProjectMilestoneStatus(params: {
     },
   });
 
-  if (input.status === "READY_FOR_REVIEW" && project.assignment.request.customerUserId) {
+  if (input.status === "READY_FOR_REVIEW" && project.assignment?.request.customerUserId) {
     await prisma.appNotification.create({
       data: {
         userId: project.assignment.request.customerUserId,
@@ -377,14 +377,27 @@ export async function createProjectTask(params: {
     }
   }
 
+  if (input.dependsOnTaskId) {
+    const dep = await prisma.projectTask.findFirst({
+      where: { id: input.dependsOnTaskId, projectId: project.id },
+      select: { id: true },
+    });
+    if (!dep) {
+      throw new DomainError("Dependency task does not belong to this project.", 400, "INVALID_DEPENDENCY");
+    }
+  }
+
   return prisma.projectTask.create({
     data: {
       projectId: project.id,
       milestoneId: input.milestoneId || null,
       assignedMemberId: input.assignedMemberId || null,
+      dependsOnTaskId: input.dependsOnTaskId || null,
+      stageName: input.stageName || null,
       title: input.title,
       description: input.description || null,
       priority: input.priority,
+      checklistJson: input.checklist,
       dueDate: input.dueDate ? new Date(input.dueDate) : null,
       status: "TODO",
     },
@@ -421,12 +434,28 @@ export async function updateProjectTask(params: {
     }
   }
 
+  if (input.dependsOnTaskId) {
+    if (input.dependsOnTaskId === task.id) {
+      throw new DomainError("A task cannot depend on itself.", 400, "INVALID_DEPENDENCY");
+    }
+    const dep = await prisma.projectTask.findFirst({
+      where: { id: input.dependsOnTaskId, projectId: project.id },
+      select: { id: true },
+    });
+    if (!dep) {
+      throw new DomainError("Dependency task does not belong to this project.", 400, "INVALID_DEPENDENCY");
+    }
+  }
+
   return prisma.projectTask.update({
     where: { id: task.id },
     data: {
       ...(input.status ? { status: input.status } : {}),
       ...(input.priority ? { priority: input.priority } : {}),
       ...(input.assignedMemberId !== undefined ? { assignedMemberId: input.assignedMemberId || null } : {}),
+      ...(input.dependsOnTaskId !== undefined ? { dependsOnTaskId: input.dependsOnTaskId || null } : {}),
+      ...(input.stageName !== undefined ? { stageName: input.stageName || null } : {}),
+      ...(input.checklist !== undefined ? { checklistJson: input.checklist } : {}),
     },
   });
 }
@@ -459,7 +488,7 @@ export async function postProjectUpdate(params: {
     },
   });
 
-  if (input.visibility === "SHARED_WITH_CLIENT" && project.assignment.request.customerUserId) {
+  if (input.visibility === "SHARED_WITH_CLIENT" && project.assignment?.request.customerUserId) {
     await prisma.appNotification.create({
       data: {
         userId: project.assignment.request.customerUserId,
@@ -537,7 +566,7 @@ export async function createChangeOrder(params: {
     },
   });
 
-  if (project.assignment.request.customerUserId) {
+  if (project.assignment?.request.customerUserId) {
     await prisma.appNotification.create({
       data: {
         userId: project.assignment.request.customerUserId,
@@ -678,7 +707,7 @@ export async function initiateProjectHandover(params: {
         },
       });
 
-      if (project.assignment.request.customerUserId) {
+      if (project.assignment?.request.customerUserId) {
         await tx.appNotification.create({
           data: {
             userId: project.assignment.request.customerUserId,
